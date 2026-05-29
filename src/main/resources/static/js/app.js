@@ -6,21 +6,28 @@
 /* eslint-disable no-unused-vars */
 
 /* ── UI State ─────────────────────────────────────────────── */
-let currentTab   = 'home';
+const VALID_TABS = ['home', 'bills', 'spend', 'goals', 'debts'];
+let currentTab   = VALID_TABS.includes(sessionStorage.getItem('active-tab'))
+                     ? sessionStorage.getItem('active-tab') : 'home';
 let showIncome   = false;
 let activeFilter = 'All';
 let spendFilter  = 'All';
-let spendMonth   = _currentYYYYMM();
+let viewMonth    = null;  // null = current month; "YYYY-MM" for historical
+let ledgerSearch = '';
+let _searchTimer = null;
 
-function _currentYYYYMM() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-}
+/** Returns the month key to use for Spend tab queries. */
+function _viewKey() { return viewMonth || _monthKey(); }
 
-function _offsetMonth(yyyyMM, delta) {
-  const [y, m] = yyyyMM.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+/** Shifts viewMonth by delta months; clamps at current month. */
+function _shiftMonth(delta) {
+  const cur    = _viewKey();
+  const [y, m] = cur.split('-').map(Number);
+  const d      = new Date(y, m - 1 + delta, 1);
+  const shifted = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  viewMonth    = shifted >= _monthKey() ? null : shifted;
+  ledgerSearch = '';
+  render();
 }
 
 /* ── Render ──────────────────────────────────────────────── */
@@ -37,19 +44,24 @@ function _updateBillsBadge() {
 }
 
 function render() {
+  const searchFocused = document.activeElement?.id === 'spend-search';
   updateHeader();
   _updateBillsBadge();
   const content = document.getElementById('content');
   switch (currentTab) {
-    case 'home':   content.innerHTML = renderHome(showIncome);           break;
-    case 'bills':  content.innerHTML = renderBills(showIncome, activeFilter); break;
-    case 'spend':  content.innerHTML = renderSpend(spendFilter, spendMonth); break;
-    case 'goals':  content.innerHTML = renderGoals();                    break;
-    case 'debts':  content.innerHTML = renderDebts();                    break;
+    case 'home':   content.innerHTML = renderHome(showIncome);                           break;
+    case 'bills':  content.innerHTML = renderBills(showIncome, activeFilter);            break;
+    case 'spend':  content.innerHTML = renderSpend(spendFilter, _viewKey(), ledgerSearch); break;
+    case 'goals':  content.innerHTML = renderGoals();                                    break;
+    case 'debts':  content.innerHTML = renderDebts();                                    break;
     default:       content.innerHTML = '';
   }
   applyDynamicStyles();
   _applyAccountColors();
+  if (searchFocused) {
+    const inp = document.getElementById('spend-search');
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }
 }
 
 /**
@@ -70,10 +82,11 @@ function _applyAccountColors() {
  */
 function setTab(tab) {
   currentTab   = tab;
+  sessionStorage.setItem('active-tab', tab);
   showIncome   = false;
   activeFilter = 'All';
   spendFilter  = 'All';
-  spendMonth   = _currentYYYYMM();
+  ledgerSearch = '';
 
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     const active = btn.dataset.tab === tab;
@@ -105,15 +118,6 @@ document.addEventListener('click', (event) => {
     // ── Navigation ─────────────────────────────────────────
     case 'set-tab': setTab(tab); break;
 
-    // ── Account management ─────────────────────────────────
-    case 'edit-account':
-      showAccountForm(id);
-      break;
-    case 'save-account':
-      saveAccount(target.dataset.editId);
-      render();
-      break;
-
     // ── Home ───────────────────────────────────────────────
     case 'show-log-income':
       showIncome = !showIncome;
@@ -141,13 +145,12 @@ document.addEventListener('click', (event) => {
     case 'pay-bill':
       showPayBillModal(id);
       break;
-    case 'quick-pay-bill':
-      event.stopPropagation();
-      quickPayBill(id);
-      render();
-      break;
     case 'save-bill-payment':
       saveBillPayment(target.dataset.billId);
+      render();
+      break;
+    case 'undo-bill-payment':
+      undoBillPayment();
       render();
       break;
     case 'add-bill':
@@ -194,11 +197,16 @@ document.addEventListener('click', (event) => {
     case 'save-custom-cat':
       saveCustomCategory(target.dataset.prevCat);
       break;
-    case 'del-custom-cat': {
-      event.stopPropagation(); // don't trigger pick-spend-cat on the parent button
+    case 'del-custom-cat':
+      event.stopPropagation();
       deleteCustomCategory(cat);
       break;
-    }
+    case 'add-custom-bill-cat':
+      showAddCustomBillCatForm();
+      break;
+    case 'save-custom-bill-cat':
+      saveCustomBillCategory(target.dataset.prevCat);
+      break;
     case 'save-expense':
       saveExpense();
       render();
@@ -210,14 +218,6 @@ document.addEventListener('click', (event) => {
     case 'set-spend-filter':
       spendFilter = filter;
       render();
-      break;
-    case 'prev-spend-month':
-      spendMonth = _offsetMonth(spendMonth, -1);
-      spendFilter = 'All';
-      render();
-      break;
-    case 'next-spend-month':
-      if (spendMonth < _currentYYYYMM()) { spendMonth = _offsetMonth(spendMonth, 1); spendFilter = 'All'; render(); }
       break;
 
     // ── Receipt Scanning ───────────────────────────────────
@@ -236,6 +236,16 @@ document.addEventListener('click', (event) => {
     case 'open-gallery-direct':
       document.getElementById('receipt-gallery')?.click();
       break;
+    case 'save-api-key':
+      saveApiKeyAndContinue();
+      break;
+    case 'clear-api-key':
+      clearApiKey();
+      break;
+    case 'show-api-key-settings':
+      showApiKeyModal();
+      break;
+
     // ── Goals ──────────────────────────────────────────────
     case 'add-goal':
       showGoalForm(null);
@@ -274,54 +284,6 @@ document.addEventListener('click', (event) => {
       saveDebt(editId);
       render();
       break;
-
-    // ── Transfers ──────────────────────────────────────────
-    case 'show-transfer':
-      showTransferModal();
-      break;
-    case 'save-transfer':
-      saveTransfer();
-      render();
-      break;
-
-    // ── Export ─────────────────────────────────────────────
-    case 'export-csv':
-      exportLedgerToCsv();
-      break;
-
-    // ── Dark mode ──────────────────────────────────────────
-    case 'toggle-dark-mode':
-      _toggleDarkMode();
-      break;
-
-    // ── Bill history / account breakdown ──────────────────
-    case 'view-bill-history':
-      showBillHistoryModal(id);
-      break;
-    case 'show-account-breakdown':
-      showAccountBreakdownModal(id);
-      break;
-
-    // ── Budgets ────────────────────────────────────────────
-    case 'show-budget-settings':
-      showBudgetSettingsModal();
-      break;
-    case 'save-budgets':
-      saveBudgets();
-      render();
-      break;
-
-    // ── Color picker (account form) ────────────────────────
-    case 'pick-color': {
-      const col = target.dataset.color;
-      document.querySelectorAll('.color-swatch').forEach((s) => s.classList.remove('color-swatch--active'));
-      target.classList.add('color-swatch--active');
-      const inp   = document.getElementById('f-color');
-      const wheel = document.getElementById('f-color-picker');
-      if (inp)   inp.value   = col;
-      if (wheel) wheel.value = col;
-      break;
-    }
 
     // ── Filters ────────────────────────────────────────────
     case 'toggle-inc':
@@ -363,6 +325,95 @@ document.addEventListener('click', (event) => {
       confirmCsvImport();
       break;
 
+    // ── Month Navigation ──────────────────────────────────
+    case 'prev-month': _shiftMonth(-1); break;
+    case 'next-month': _shiftMonth(1);  break;
+
+    // ── Quick pay / undo ───────────────────────────────────
+    case 'quick-pay-bill':
+      event.stopPropagation();
+      quickPayBill(id);
+      render();
+      break;
+    case 'undo-transaction':
+      deleteTransaction(id);
+      render();
+      break;
+
+    // ── Transfers ──────────────────────────────────────────
+    case 'show-transfer':
+      showTransferModal();
+      break;
+    case 'save-transfer':
+      saveTransfer();
+      render();
+      break;
+
+    // ── Account breakdown ──────────────────────────────────
+    case 'show-account-breakdown':
+      showAccountBreakdownModal(id);
+      break;
+
+    // ── Dark mode ──────────────────────────────────────────
+    case 'toggle-dark-mode':
+      _toggleDarkMode();
+      break;
+
+    // ── Color picker ───────────────────────────────────────
+    case 'pick-color': {
+      const col = target.dataset.color;
+      document.querySelectorAll('.color-swatch').forEach((s) => s.classList.remove('color-swatch--active'));
+      target.classList.add('color-swatch--active');
+      const inp = document.getElementById('f-color');
+      const wheel = document.getElementById('f-color-picker');
+      if (inp)   inp.value   = col;
+      if (wheel) wheel.value = col;
+      break;
+    }
+
+    // ── Bill history ───────────────────────────────────────
+    case 'view-bill-history':
+      showBillHistoryModal(id);
+      break;
+    case 'show-bill-history':
+      showBillHistoryModal(id);
+      break;
+    case 'show-ytd-summary':
+      showYtdSummaryModal();
+      break;
+    case 'export-csv':
+      exportLedgerCsv();
+      break;
+    case 'show-budget-settings':
+      showBudgetSettingsModal();
+      break;
+    case 'save-budget':
+      saveBudget();
+      render();
+      break;
+
+    // ── Reconciliation ────────────────────────────────────
+    case 'show-reconcile':
+      showReconcileModal(id);
+      break;
+    case 'save-reconcile':
+      saveReconcile(id);
+      break;
+
+    // ── Notifications ─────────────────────────────────────
+    case 'enable-notifications':
+      _requestNotifications();
+      break;
+
+    // ── Account Management ─────────────────────────────────
+    case 'edit-account':
+      showAccountForm(id);
+      break;
+    case 'save-account':
+      saveAccount(editId);
+      render();
+      break;
+
     // ── Sync & Install ─────────────────────────────────────
     case 'show-sync':
       showSyncModal();
@@ -375,6 +426,15 @@ document.addEventListener('click', (event) => {
       break;
     case 'show-install':
       showInstallModal();
+      break;
+    case 'show-api-token':
+      showApiTokenModal();
+      break;
+    case 'save-api-token':
+      saveApiToken();
+      break;
+    case 'clear-api-token':
+      clearApiToken();
       break;
     case 'copy-code':
       copyExportCode();
@@ -394,12 +454,15 @@ document.getElementById('overlay').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) hideModal();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { hideModal(); return; }
-  // Allow keyboard activation of any element with role="button" and a data-action
-  if (e.key === 'Enter' || e.key === ' ') {
-    const target = e.target.closest('[role="button"][data-action]');
-    if (target) { e.preventDefault(); target.click(); }
-  }
+  if (e.key === 'Escape') hideModal();
+});
+
+/* ── Search input ────────────────────────────────────────── */
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'spend-search') return;
+  ledgerSearch = e.target.value;
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(() => render(), 200);
 });
 
 /* ── Service Worker ──────────────────────────────────────── */
@@ -442,16 +505,10 @@ document.addEventListener('touchend', (e) => {
   const dx = e.changedTouches[0].clientX - _swipeX;
   const dy = e.changedTouches[0].clientY - _swipeY;
   if (Math.abs(dx) < 60 || Math.abs(dy) > 40) return;
-
   if (dx < 0) {
-    // Swipe left → delete transaction
     const row = e.target.closest('.ledger-row');
-    if (row) {
-      const delBtn = row.querySelector('[data-action="del-transaction"]');
-      if (delBtn) { deleteTransaction(delBtn.dataset.id); render(); }
-    }
+    if (row) { const btn = row.querySelector('[data-action="del-transaction"]'); if (btn) { deleteTransaction(btn.dataset.id); render(); } }
   } else {
-    // Swipe right → quick-pay pending/overdue bill
     const row = e.target.closest('.bill-row--pending, .bill-row--overdue');
     if (row && row.dataset.id) { quickPayBill(row.dataset.id); render(); }
   }
@@ -461,7 +518,14 @@ document.addEventListener('touchend', (e) => {
 (async function init() {
   _initDarkMode();
   await loadAppData();
+  // Sync nav highlight with the restored tab before first render
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    const active = btn.dataset.tab === currentTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-current', active ? 'page' : 'false');
+  });
   render();
   registerServiceWorker();
   initPinLock();
+  checkBillNotifications();
 }());

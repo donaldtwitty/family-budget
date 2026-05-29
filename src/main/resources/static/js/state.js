@@ -5,10 +5,24 @@
 
 /* eslint-disable no-unused-vars */
 
-const STORAGE_KEY = 'family-budget-v5';
+const STORAGE_KEY     = 'family-budget-v5';
+const API_TOKEN_KEY   = 'family-budget-api-token';
 
 /** @type {object} Live application data */
 let AppData = {};
+
+/* ── API Token (server auth) ─────────────────────────────── */
+
+function _getApiToken() {
+  try { return localStorage.getItem(API_TOKEN_KEY) || ''; } catch { return ''; }
+}
+
+function _authHeaders(extra) {
+  const token = _getApiToken();
+  const h = { 'Content-Type': 'application/json', ...extra };
+  if (token) h['Authorization'] = `Bearer ${token}`;
+  return h;
+}
 
 /* ── Load / Save ─────────────────────────────────────────── */
 
@@ -20,13 +34,34 @@ let AppData = {};
 async function loadAppData() {
   // Server is authoritative — always fetch so all devices stay in sync
   try {
-    const res = await fetch('/api/data');
-    if (res.status === 200) {
+    const res = await fetch('/api/data', { headers: _authHeaders() });
+    if (res.status === 401) {
+      // Auth required — will fall back to localStorage; user can set token via Sync modal
+      console.warn('Server requires access token — using localStorage until token is configured');
+    } else if (res.status === 200) {
       const json = await res.text();
       if (json && json.trim().length > 0) {
-        AppData = JSON.parse(json);
+        const serverData = JSON.parse(json);
+
+        // Conflict detection: if localStorage is newer, push it back up rather than overwrite
+        try {
+          const stored = localStorage.getItem(STORAGE_KEY);
+          if (stored) {
+            const localData = JSON.parse(stored);
+            const serverTime = serverData._savedAt || '';
+            const localTime  = localData._savedAt  || '';
+            if (localTime > serverTime) {
+              console.warn('Local data is newer than server — pushing local data to server');
+              AppData = localData;
+              _migrate();
+              fetch('/api/data', { method: 'PUT', headers: _authHeaders(), body: stored }).catch(() => {});
+              return;
+            }
+          }
+        } catch { /* ignore — proceed with server data */ }
+
+        AppData = serverData;
         _migrate();
-        _applyAutopay();
         localStorage.setItem(STORAGE_KEY, json);
         return;
       }
@@ -41,7 +76,6 @@ async function loadAppData() {
     if (stored) {
       AppData = JSON.parse(stored);
       _migrate();
-      _applyAutopay();
       return;
     }
   } catch (err) {
@@ -54,51 +88,9 @@ async function loadAppData() {
     income:   DEFAULT_INCOME.map((i)   => ({ ...i })),
     goals:    DEFAULT_GOALS.map((g)    => ({ ...g })),
     debts:    DEFAULT_DEBTS.map((d)    => ({ ...d })),
+    budgets:  {},
     ledger:   [],
   };
-}
-
-/**
- * Auto-logs ledger entries for bills marked as autopay that are overdue
- * this cycle. Runs on every load; safe to call multiple times because
- * getBillStatus() checks for existing ledger entries before we create one.
- * @private
- */
-function _applyAutopay() {
-  const today = new Date();
-  let changed = false;
-
-  AppData.bills
-    .filter((b) => b.auto && getBillStatus(b) === 'overdue')
-    .forEach((b) => {
-      const cycleStart = getCycleStart(b.day, today);
-      const dateISO    = cycleStart.toISOString().slice(0, 10);
-      AppData.ledger.push({
-        id:        uid(),
-        type:      'bill',
-        name:      b.name,
-        amount:    b.amount,
-        date:      dateISO,
-        category:  b.cat || 'Other',
-        accountId: b.accountId,
-        billId:    b.id,
-        incomeId:  null,
-        note:      'autopay',
-      });
-
-      // Reduce linked debt balance by the principal portion
-      if (b.debtId) {
-        AppData.debts = AppData.debts.map((d) => {
-          if (d.id !== b.debtId) return d;
-          const monthlyInterest = d.rate > 0 ? d.balance * (d.rate / 100) / 12 : 0;
-          const principal       = Math.max(0, b.amount - monthlyInterest);
-          return { ...d, balance: Math.max(0, d.balance - principal) };
-        });
-      }
-      changed = true;
-    });
-
-  if (changed) saveAppData();
 }
 
 /**
@@ -110,11 +102,6 @@ function _migrate() {
   if (!Array.isArray(AppData.accounts)) {
     AppData.accounts = DEFAULT_ACCOUNTS.map((a) => ({ ...a }));
   }
-  // Ensure all accounts have an openingBalance field (upgrade from pre-opening-balance)
-  AppData.accounts = AppData.accounts.map((a) => ({
-    ...a,
-    openingBalance: a.openingBalance ?? 0,
-  }));
   // Convert old paid:{} to empty ledger (data loss is unavoidable for old paid flags,
   // but all financial amounts are preserved)
   if (!Array.isArray(AppData.ledger)) {
@@ -140,9 +127,13 @@ function _migrate() {
   if (!Array.isArray(AppData.goals))  AppData.goals  = [];
   if (!Array.isArray(AppData.debts))  AppData.debts  = [];
   if (!Array.isArray(AppData.income)) AppData.income = [];
-  if (typeof AppData.budgets !== 'object' || Array.isArray(AppData.budgets)) AppData.budgets = {};
+  if (!AppData.budgets || typeof AppData.budgets !== 'object' || Array.isArray(AppData.budgets)) {
+    AppData.budgets = {};
+  }
   if (!Array.isArray(AppData.customCategories))     AppData.customCategories     = [];
   if (!Array.isArray(AppData.customBillCategories)) AppData.customBillCategories = [];
+  // Ensure all accounts have openingBalance
+  AppData.accounts = AppData.accounts.map((a) => ({ ...a, openingBalance: a.openingBalance ?? 0 }));
 }
 
 let _saveTimer = null;
@@ -153,6 +144,7 @@ let _saveTimer = null;
 function saveAppData() {
   clearTimeout(_saveTimer);
   _saveTimer = setTimeout(() => {
+    AppData._savedAt = new Date().toISOString();
     const json = JSON.stringify(AppData);
     try {
       localStorage.setItem(STORAGE_KEY, json);
@@ -163,19 +155,22 @@ function saveAppData() {
     }
     fetch('/api/data', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: _authHeaders(),
       body: json,
+    }).then((res) => {
+      if (res.status === 401) _flashSave('auth');
     }).catch((err) => console.warn('Server sync failed:', err));
   }, 150);
 }
 
-/** @param {'ok'|'err'} type */
+/** @param {'ok'|'err'|'auth'} type */
 function _flashSave(type) {
   const el = document.getElementById('savemsg');
   if (!el) return;
-  el.textContent = type === 'ok' ? '✓ Saved' : '⚠ Save failed';
-  el.className   = `save-msg ${type}`;
-  setTimeout(() => { el.textContent = ''; el.className = 'save-msg'; }, 1800);
+  const msgs = { ok: '✓ Saved', err: '⚠ Save failed', auth: '⚠ Sync needs access code' };
+  el.textContent = msgs[type] || '⚠ Save failed';
+  el.className   = `save-msg ${type === 'ok' ? 'ok' : 'err'}`;
+  setTimeout(() => { el.textContent = ''; el.className = 'save-msg'; }, 3000);
 }
 
 /* ── Ledger Mutations ────────────────────────────────────── */
@@ -186,12 +181,21 @@ function _flashSave(type) {
  *           category: string, accountId: string, billId?: string,
  *           incomeId?: string, note?: string }} entry
  */
-/** @returns {string} the new entry's id */
+/**
+ * Adds a transaction and returns the new entry's id.
+ */
 function logTransaction(entry) {
-  const newEntry = { id: uid(), billId: null, incomeId: null, note: '', category: '', ...entry };
-  AppData.ledger.push(newEntry);
+  const id = uid();
+  AppData.ledger.push({
+    id,
+    billId:   null,
+    incomeId: null,
+    note:     '',
+    category: '',
+    ...entry,
+  });
   saveAppData();
-  return newEntry.id;
+  return id;
 }
 
 /**
@@ -199,6 +203,7 @@ function logTransaction(entry) {
  * @param {string} id
  */
 function deleteTransaction(id) {
+  if (!confirm('Delete this transaction? This cannot be undone.')) return;
   AppData.ledger = AppData.ledger.filter((e) => e.id !== id);
   saveAppData();
 }
@@ -211,16 +216,17 @@ function deleteTransaction(id) {
  * @returns {'paid'|'pending'|'overdue'}
  */
 function getBillStatus(bill) {
-  const day = parseInt(bill.day, 10);
+  const today    = new Date();
+  const todayDay = today.getDate();
+  const day      = parseInt(bill.day, 10);
   if (!day || day < 1 || day > 31) return 'pending';
-  const now = new Date();
-  const cycleStart = getCycleStart(day, now);
+  const cycleStart    = getCycleStart(day, today);
   const cycleStartISO = cycleStart.toISOString().slice(0, 10);
   const paid = AppData.ledger.some(
     (e) => e.type === 'bill' && e.billId === bill.id && e.date >= cycleStartISO
   );
   if (paid) return 'paid';
-  if (now.getDate() >= bill.day) return 'overdue';
+  if (todayDay >= bill.day) return 'overdue';
   return 'pending';
 }
 
@@ -242,33 +248,61 @@ function pendingBills(accountId) {
 /* ── Balance Calculations ────────────────────────────────── */
 
 /**
- * Running balance for an account, starting from the account's opening balance.
- * Income and transfer-in add; everything else subtracts.
+ * Running balance for an account.
+ * Starts from the account's openingBalance, then applies all ledger entries.
  * @param {string} accountId
  * @returns {number}
  */
 function realBalance(accountId) {
   const acc     = AppData.accounts.find((a) => a.id === accountId);
-  const opening = acc ? (acc.openingBalance || 0) : 0;
-  return AppData.ledger
+  const opening = (acc && acc.openingBalance) ? Number(acc.openingBalance) : 0;
+  return opening + AppData.ledger
     .filter((e) => e.accountId === accountId)
     .reduce((sum, e) =>
       (e.type === 'income' || e.type === 'transfer-in') ? sum + e.amount : sum - e.amount
-    , opening);
+    , 0);
 }
 
 /**
- * Safe to Spend = realBalance minus total of all unpaid pending/overdue bills.
+ * Safe to Spend = realBalance minus bills that are due AND whose covering
+ * paycheck has already been received.
+ *
+ * For accounts with multiple income sources (e.g. RBFCU paid on the 6th and
+ * 21st), a PENDING bill is only deducted once the income source that covers it
+ * has been logged this month.  Covering income = the income source whose
+ * expected day is the largest day ≤ the bill's due day.
+ * OVERDUE bills are always deducted regardless (they're already past due).
+ *
  * @param {string} accountId
  * @returns {number}
  */
 function safeToSpend(accountId) {
-  const balance  = realBalance(accountId);
-  const pending  = AppData.bills
+  const balance = realBalance(accountId);
+
+  // Income sources for this account sorted by expected day ascending
+  const accIncome = AppData.income
+    .filter((i) => i.accountId === accountId)
+    .sort((a, b) => (a.day || 0) - (b.day || 0));
+
+  const deductions = AppData.bills
     .filter((b) => b.accountId === accountId)
-    .filter((b) => getBillStatus(b) !== 'paid')
+    .filter((b) => {
+      const status = getBillStatus(b);
+      if (status === 'paid')    return false; // already paid — don't deduct
+      if (status === 'overdue') return true;  // past due — always deduct
+
+      // PENDING bill: only deduct if the paycheck that covers it has arrived
+      if (!accIncome.length) return true; // no income configured → original behaviour
+
+      // Covering income = income source with the largest expected day ≤ bill's day
+      const covering = [...accIncome].reverse().find((i) => (i.day || 0) <= b.day);
+      if (!covering) return true; // bill is before any pay day (prior-period bill) → deduct
+
+      return incomeReceivedThisMonth(covering.id).length > 0;
+    })
     .reduce((sum, b) => sum + b.amount, 0);
-  return balance - pending;
+
+  return balance - deductions;
 }
 
 /* ── Ledger Queries ──────────────────────────────────────── */
@@ -307,81 +341,46 @@ function getRunningBalances() {
   return result.reverse();
 }
 
-/**
- * Spending entries for a given YYYY-MM (defaults to current month).
- * @param {string} [month] YYYY-MM
- * @returns {Array}
- */
-function thisMonthSpending(month) {
-  const mk = month || (() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  })();
+/** @returns {string} Current month prefix as "YYYY-MM" */
+function _monthKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/* ── Month-parameterized ledger queries ──────────────────── */
+
+/** @param {string} mk "YYYY-MM" @returns {Array} */
+function spendingForMonth(mk) {
   return AppData.ledger
     .filter((e) => e.type === 'expense' && e.date.startsWith(mk))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/**
- * All income entries in the ledger, newest first.
- * @returns {Array}
- */
-function allIncome() {
-  return [...AppData.ledger]
-    .filter((e) => e.type === 'income')
-    .sort((a, b) => b.date.localeCompare(a.date));
-}
-
-/**
- * Income grouped by YYYY-MM, newest month first.
- * @returns {Array<{month:string, label:string, entries:Array}>}
- */
-function incomeByMonth() {
-  const map = {};
-  allIncome().forEach((e) => {
-    const mk = e.date.slice(0, 7);
-    if (!map[mk]) map[mk] = [];
-    map[mk].push(e);
-  });
-  return Object.keys(map)
-    .sort((a, b) => b.localeCompare(a))
-    .map((mk) => {
-      const [yr, mo] = mk.split('-');
-      const label = new Date(Number(yr), Number(mo) - 1, 1)
-        .toLocaleString('en-US', { month: 'long', year: 'numeric' });
-      return { month: mk, label, entries: map[mk] };
-    });
-}
-
-/**
- * Income ledger entries linked to a specific income source (all time).
- * @param {string} incomeId
- * @returns {Array}
- */
-function incomeReceived(incomeId) {
+/** @param {string} mk @returns {Array} */
+function incomeForMonth(mk) {
   return AppData.ledger
-    .filter((e) => e.type === 'income' && e.incomeId === incomeId)
+    .filter((e) => e.type === 'income' && e.date.startsWith(mk))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/**
- * Income ledger entries NOT linked to any income source template (all time).
- * @returns {Array}
- */
-function unlinkedIncome() {
-  return AppData.ledger
-    .filter((e) => e.type === 'income' && !e.incomeId)
-    .sort((a, b) => b.date.localeCompare(a.date));
+/** @param {string} incomeId @param {string} mk @returns {Array} */
+function incomeReceivedInMonth(incomeId, mk) {
+  return AppData.ledger.filter(
+    (e) => e.type === 'income' && e.incomeId === incomeId && e.date.startsWith(mk)
+  );
 }
 
-/**
- * Spending grouped by category for a given YYYY-MM (defaults to current month).
- * @param {string} [month] YYYY-MM
- * @returns {Array<{ name: string, emoji: string, total: number }>}
- */
-function spendingByCategory(month) {
+/** @param {string} mk @returns {Array} */
+function unlinkedIncomeForMonth(mk) {
+  return AppData.ledger.filter(
+    (e) => e.type === 'income' && !e.incomeId && e.date.startsWith(mk)
+  ).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/** @param {string} mk @returns {Array<{ name: string, emoji: string, total: number }>} */
+function spendingByCategoryForMonth(mk) {
   const map = {};
-  thisMonthSpending(month).forEach((e) => {
+  spendingForMonth(mk).forEach((e) => {
     map[e.category] = (map[e.category] || 0) + e.amount;
   });
   return Object.entries(map)
@@ -389,22 +388,18 @@ function spendingByCategory(month) {
     .sort((a, b) => b.total - a.total);
 }
 
-/**
- * Returns the combined list of built-in and user-created spending categories.
- * @returns {Array<{name: string, emoji: string, custom?: boolean}>}
- */
-function allSpendingCategories() {
-  const custom = (AppData.customCategories || []).map((c) => ({ ...c, custom: true }));
-  return [...SPENDING_CATEGORIES, ...custom];
-}
+/* ── Current-month convenience wrappers ──────────────────── */
 
-/**
- * Returns the combined list of built-in and user-created bill categories.
- * @returns {Array<string>}
- */
-function allBillCategories() {
-  return [...BILL_CATEGORIES, ...(AppData.customBillCategories || [])];
-}
+/** @returns {Array} */
+function thisMonthSpending() { return spendingForMonth(_monthKey()); }
+/** @returns {Array} */
+function thisMonthIncome()   { return incomeForMonth(_monthKey()); }
+/** @param {string} incomeId @returns {Array} */
+function incomeReceivedThisMonth(incomeId) { return incomeReceivedInMonth(incomeId, _monthKey()); }
+/** @returns {Array} */
+function unlinkedIncomeThisMonth() { return unlinkedIncomeForMonth(_monthKey()); }
+/** @returns {Array<{ name: string, emoji: string, total: number }>} */
+function spendingByCategory() { return spendingByCategoryForMonth(_monthKey()); }
 
 /** @returns {number} */
 function totalSaved() {
@@ -416,73 +411,76 @@ function totalDebt() {
   return AppData.debts.reduce((s, d) => s + d.balance, 0);
 }
 
-/** Total assets (account balances + goal savings) minus total debt. @returns {number} */
+/** Total assets minus total debt. @returns {number} */
 function netWorth() {
   const assets = AppData.accounts.reduce((s, a) => s + realBalance(a.id), 0)
                + AppData.goals.reduce((s, g) => s + g.saved, 0);
   return assets - totalDebt();
 }
 
-/**
- * Total income ledger entries for a given YYYY-MM (defaults to current month).
- * @param {string} [month]
- * @returns {number}
- */
-function thisMonthIncome(month) {
-  const mk = month || (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`; })();
+/** Sum of income entries for a month. @param {string} [mk] @returns {number} */
+function thisMonthIncomeTotal(mk) {
+  const key = mk || _monthKey();
+  return AppData.ledger.filter((e) => e.type === 'income' && e.date.startsWith(key)).reduce((s, e) => s + e.amount, 0);
+}
+
+/** Sum of all outgoing entries for a month. @param {string} [mk] @returns {number} */
+function thisMonthOutgoingTotal(mk) {
+  const key = mk || _monthKey();
   return AppData.ledger
-    .filter((e) => e.type === 'income' && e.date.startsWith(mk))
+    .filter((e) => e.type !== 'income' && e.type !== 'transfer-in' && e.date.startsWith(key))
     .reduce((s, e) => s + e.amount, 0);
 }
 
-/**
- * Total outgoing (all non-income) ledger entries for a given YYYY-MM.
- * @param {string} [month]
- * @returns {number}
- */
-function thisMonthOutgoing(month) {
-  const mk = month || (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`; })();
-  return AppData.ledger
-    .filter((e) => e.type !== 'income' && e.type !== 'transfer-in' && e.date.startsWith(mk))
-    .reduce((s, e) => s + e.amount, 0);
-}
-
-/**
- * Savings rate for a month: (income - outgoing) / income, 0–100.
- * @param {string} [month]
- * @returns {number}
- */
-function savingsRate(month) {
-  const inc = thisMonthIncome(month);
+/** Savings rate 0–100 for a month. @param {string} [mk] @returns {number} */
+function savingsRate(mk) {
+  const inc = thisMonthIncomeTotal(mk);
   if (inc <= 0) return 0;
-  return clamp(((inc - thisMonthOutgoing(month)) / inc) * 100, 0, 100);
+  return clamp(((inc - thisMonthOutgoingTotal(mk)) / inc) * 100, 0, 100);
 }
 
-/**
- * Count of pending bills due within the next 3 days.
- * @returns {number}
- */
+/** Count of pending bills due within the next 3 days. @returns {number} */
 function billsDueSoonCount() {
   const todayDay = new Date().getDate();
   return AppData.bills.filter((b) => {
     if (getBillStatus(b) !== 'pending') return false;
-    const daysUntil = b.day - todayDay;
-    return daysUntil >= 0 && daysUntil <= 3;
+    const d = b.day - todayDay;
+    return d >= 0 && d <= 3;
   }).length;
 }
 
-/**
- * Consecutive days (working backwards from today/yesterday) with at least one expense logged.
- * @returns {number}
- */
+/** Consecutive days (backwards from today/yesterday) with at least one expense. @returns {number} */
 function spendingStreakDays() {
   const dates = new Set(AppData.ledger.filter((e) => e.type === 'expense').map((e) => e.date));
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
+  const d = new Date(); d.setHours(0, 0, 0, 0);
   const iso = (dt) => `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
-  // If nothing logged today, start counting from yesterday
   if (!dates.has(iso(d))) d.setDate(d.getDate() - 1);
   let streak = 0;
   while (dates.has(iso(d))) { streak++; d.setDate(d.getDate() - 1); }
   return streak;
+}
+
+/** Built-in + custom spending categories. @returns {Array} */
+function allSpendingCategories() {
+  const custom = (AppData.customCategories || []).map((c) => ({ ...c, custom: true }));
+  return [...SPENDING_CATEGORIES, ...custom];
+}
+
+/** Built-in + custom bill categories. @returns {Array<string>} */
+function allBillCategories() {
+  return [...BILL_CATEGORIES, ...(AppData.customBillCategories || [])];
+}
+
+/** Income entries grouped by month, newest first. @returns {Array} */
+function incomeByMonth() {
+  const map = {};
+  AppData.ledger.filter((e) => e.type === 'income').forEach((e) => {
+    const mk = e.date.slice(0, 7);
+    if (!map[mk]) map[mk] = [];
+    map[mk].push(e);
+  });
+  return Object.keys(map).sort((a, b) => b.localeCompare(a)).map((mk) => ({
+    month: mk, label: monthLabel(mk),
+    entries: map[mk].sort((a, b) => b.date.localeCompare(a.date)),
+  }));
 }

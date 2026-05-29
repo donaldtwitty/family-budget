@@ -6,23 +6,9 @@
 /* eslint-disable no-unused-vars */
 
 const PIN_HASH_KEY    = 'family-budget-pin-hash';
-const PIN_SESSION_KEY = 'family-budget-pin-session';
-const PIN_GRACE_MS    = 5 * 60 * 1000; // 5 minutes — refresh within this window skips the prompt
+const PIN_SESSION_KEY = 'family-budget-pin-session'; // survives refresh, cleared on tab close
 const PIN_MAX_DIGITS  = 6;
 const PIN_MIN_DIGITS  = 4;
-
-/** @returns {boolean} true if the PIN was entered recently enough to skip re-prompting */
-function _isSessionValid() {
-  try {
-    const ts = sessionStorage.getItem(PIN_SESSION_KEY);
-    return !!ts && (Date.now() - parseInt(ts, 10)) < PIN_GRACE_MS;
-  } catch { return false; }
-}
-
-/** Stamps the current time so the next refresh within the grace window is free */
-function _stampSession() {
-  try { sessionStorage.setItem(PIN_SESSION_KEY, String(Date.now())); } catch { /* ignore */ }
-}
 
 /** @returns {string|null} */
 function getStoredPinHash() { try { return localStorage.getItem(PIN_HASH_KEY); } catch { return null; } }
@@ -31,6 +17,10 @@ function _storePinHash(hash) { localStorage.setItem(PIN_HASH_KEY, hash); }
 function _clearPin() { localStorage.removeItem(PIN_HASH_KEY); }
 /** @returns {boolean} */
 function hasPinConfigured() { return !!getStoredPinHash(); }
+
+function _markUnlocked() { try { sessionStorage.setItem(PIN_SESSION_KEY, '1'); } catch {} }
+function _markLocked()   { try { sessionStorage.removeItem(PIN_SESSION_KEY); } catch {} }
+function _isUnlocked()   { try { return sessionStorage.getItem(PIN_SESSION_KEY) === '1'; } catch { return false; } }
 
 /** @param {string} str @returns {Promise<string>} */
 async function _sha256(str) {
@@ -139,7 +129,7 @@ function _dismissPin() {
   const screen = document.getElementById('pin-screen');
   if (screen) { screen.classList.add('pin-screen--exit'); setTimeout(() => screen.remove(), 300); }
   document.body.style.overflow = '';
-  _stampSession();
+  _markUnlocked();
 }
 
 function _pinToast(msg) {
@@ -176,13 +166,39 @@ function showPinSettings() {
 }
 
 /**
- * Called from app.js init.
- * - If a PIN is set and the session has expired, show the unlock screen.
- * - If a PIN is set and the session is still valid (recent refresh), skip it.
- * - If no PIN is set, do nothing — creation is opt-in via Home → PIN Lock.
+ * Sets up a listener that locks the app whenever the screen sleeps or the
+ * user switches away from the app, but NOT on a plain page refresh.
+ * pagehide fires before visibilitychange on refresh/navigation, so we use
+ * it as a signal to skip the lock for that cycle.
  */
+let _lockListenerReady = false;
+function _setupSleepLock() {
+  if (_lockListenerReady) return;
+  _lockListenerReady = true;
+
+  let _refreshing = false;
+  window.addEventListener('pagehide', () => { _refreshing = true; });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      if (_refreshing) { _refreshing = false; return; } // page refresh — don't lock
+      _markLocked(); // screen sleep or app switch — lock on return
+    } else if (document.visibilityState === 'visible') {
+      _refreshing = false;
+      if (hasPinConfigured() && !_isUnlocked()) showPinScreen('unlock');
+    }
+  });
+}
+
+/** Called from app.js init */
 function initPinLock() {
-  if (hasPinConfigured() && !_isSessionValid()) {
+  _setupSleepLock();
+
+  if (_isUnlocked()) return; // already authenticated this session (e.g. page refresh)
+
+  if (hasPinConfigured()) {
     showPinScreen('unlock');
+  } else {
+    showPinScreen('create', 'Choose a 4–6 digit PIN to protect your budget');
   }
 }

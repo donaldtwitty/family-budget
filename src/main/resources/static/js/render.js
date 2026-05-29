@@ -18,13 +18,12 @@ function updateHeader() {
   // Rebuild cards if they don't exist
   if (!document.getElementById(`acc-card-${AppData.accounts[0].id}`)) {
     container.innerHTML = AppData.accounts.map((acc) => `
-      <div class="acc-card" id="acc-card-${esc(acc.id)}" data-acc-id="${esc(acc.id)}">
-        <div class="acc-card__header">
-          <p class="acc-card__name" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</p>
-          <button class="acc-card__edit" data-action="edit-account" data-id="${esc(acc.id)}" aria-label="Edit ${esc(acc.name)}">${ICON_PENCIL}</button>
-        </div>
+      <div class="acc-card" id="acc-card-${esc(acc.id)}" data-acc-id="${esc(acc.id)}"
+           data-action="edit-account" data-id="${esc(acc.id)}" role="button" tabindex="0"
+           title="Tap to edit account / set balance">
+        <p class="acc-card__name" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</p>
         <p class="acc-card__safe-label">Safe to Spend</p>
-        <p class="acc-card__safe" id="safe-${esc(acc.id)}" data-action="show-account-breakdown" data-id="${esc(acc.id)}" role="button" tabindex="0" title="Tap to see breakdown">—</p>
+        <p class="acc-card__safe" id="safe-${esc(acc.id)}">—</p>
         <p class="acc-card__bal-label">Balance</p>
         <p class="acc-card__bal"  id="bal-${esc(acc.id)}">—</p>
       </div>`).join('');
@@ -83,19 +82,19 @@ function renderBillRow(bill, status, showEdit) {
   const acc      = AppData.accounts.find((a) => a.id === bill.accountId) || AppData.accounts[0];
   const editBtns = showEdit ? `
     <div class="edit-btns">
+      <button class="icon-btn icon-btn--hist" data-action="show-bill-history" data-id="${esc(bill.id)}" title="Payment history">📋</button>
       <button class="icon-btn icon-btn--edit" data-action="edit-bill" data-id="${esc(bill.id)}">${ICON_PENCIL}</button>
       <button class="icon-btn icon-btn--del"  data-action="del-bill"  data-id="${esc(bill.id)}">${ICON_TRASH}</button>
     </div>` : '';
-  const isPayable  = status === 'pending' || status === 'overdue';
+  const isPayable   = status === 'pending' || status === 'overdue';
   const quickPayBtn = (!showEdit && isPayable)
-    ? `<button class="quick-pay-btn" data-action="quick-pay-bill" data-id="${esc(bill.id)}">✓ Paid</button>`
-    : '';
-  const rowAction = isPayable
+    ? `<button class="quick-pay-btn" data-action="quick-pay-bill" data-id="${esc(bill.id)}">✓ Paid</button>` : '';
+  const rowAction   = isPayable
     ? `data-action="pay-bill" data-id="${esc(bill.id)}" role="button" tabindex="0"`
-    : status === 'paid' ? `data-action="view-bill-history" data-id="${esc(bill.id)}" role="button" tabindex="0" title="Tap to see payment history"` : '';
+    : status === 'paid' ? `data-action="view-bill-history" data-id="${esc(bill.id)}" role="button" tabindex="0"` : '';
 
   return `
-    <div class="card bill-row bill-row--${status}" ${rowAction}>
+    <div class="card bill-row bill-row--${status}" ${rowAction} data-id="${esc(bill.id)}">
       <span class="bill-status-badge bill-status-badge--${status}">${status.toUpperCase()}</span>
       <div class="bill-info">
         <div class="bill-name-row">
@@ -200,8 +199,8 @@ function renderHome(showIncome) {
   }).join('');
 
   const nw       = netWorth();
-  const monthInc = thisMonthIncome();
-  const monthOut = thisMonthOutgoing();
+  const monthInc = thisMonthIncomeTotal();
+  const monthOut = thisMonthOutgoingTotal();
   const monthNet = monthInc - monthOut;
 
   return `
@@ -234,6 +233,8 @@ function renderHome(showIncome) {
       <button class="btn btn--subtle" data-action="show-sync">⇄ Sync Phones</button>
       <button class="btn btn--subtle" data-action="show-install">📲 Install App</button>
       <button class="btn btn--subtle" data-action="show-pin-settings">🔐 PIN Lock</button>
+      <button class="btn btn--subtle" data-action="show-api-key-settings">🔑 Receipt Scan</button>
+      <button class="btn btn--subtle" data-action="enable-notifications">🔔 Bill Reminders</button>
     </div>`;
 }
 
@@ -252,13 +253,16 @@ function renderBills(showIncome, activeFilter) {
 
   const incomeRows = AppData.income.map((i) => {
     const acc      = AppData.accounts.find((a) => a.id === i.accountId);
-    const received = incomeReceived(i.id);
+    const received = incomeReceivedThisMonth(i.id);
     const totalRec = received.reduce((s, e) => s + e.amount, 0);
     const badge    = received.length
       ? `<span class="income-status income-status--received">✓ RECEIVED</span>`
       : `<span class="income-status income-status--expected">EXPECTED</span>`;
-    const receivedDetail = received.slice(0, 3).map((e) =>
-      `<p class="income-row__entry">↳ ${esc(e.date)} &nbsp;${fmt(e.amount)}${e.note ? ` · ${esc(e.note)}` : ''}</p>`
+    const receivedDetail = received.map((e) =>
+      `<div class="income-row__entry-row">
+        <p class="income-row__entry">↳ ${esc(e.date)} &nbsp;${fmt(e.amount)}${e.note ? ` · ${esc(e.note)}` : ''}</p>
+        <button class="icon-btn icon-btn--del" data-action="del-transaction" data-id="${esc(e.id)}" title="Delete this entry">${ICON_TRASH}</button>
+      </div>`
     ).join('');
     return `<div class="card income-row">
       <div class="income-row__main">
@@ -276,15 +280,15 @@ function renderBills(showIncome, activeFilter) {
     </div>`;
   }).join('');
 
-  const unlinked = unlinkedIncome();
+  const unlinked = unlinkedIncomeThisMonth();
   const unlinkedRows = unlinked.length ? `
-    <p class="section-heading mt-2 mb-4">Other Income Received</p>
-    ${unlinked.slice(0, 10).map((e) => renderLedgerRow(e, false)).join('')}
+    <p class="section-heading mt-2 mb-4">Other Income This Month</p>
+    ${unlinked.map((e) => renderLedgerRow(e, false)).join('')}
   ` : '';
 
   const sorted   = [...AppData.bills].sort((a, b) => a.day - b.day);
   const filtered = activeFilter === 'All' ? sorted : sorted.filter((b) => b.cat === activeFilter);
-  const chips    = ['All', ...allBillCategories()].map((c) =>
+  const chips    = ['All', ...BILL_CATEGORIES].map((c) =>
     `<button class="chip ${activeFilter === c ? 'active' : ''}" data-action="set-filter" data-filter="${esc(c)}">${esc(c)}</button>`
   ).join('');
 
@@ -302,28 +306,44 @@ function renderBills(showIncome, activeFilter) {
 
 /* ── Spend Tab ───────────────────────────────────────────── */
 
-/** @param {string} spendFilter @param {string} spendMonth YYYY-MM @returns {string} */
-function renderSpend(spendFilter, spendMonth) {
-  const entries      = thisMonthSpending(spendMonth);
-  const catBreakdown = spendingByCategory(spendMonth);
-  const filtered     = spendFilter === 'All' ? entries : entries.filter((e) => e.category === spendFilter);
+/**
+ * @param {string} spendFilter
+ * @param {string} viewKey   "YYYY-MM" — which month to display
+ * @param {string} search    free-text search term
+ * @returns {string}
+ */
+function renderSpend(spendFilter, viewKey, search) {
+  const entries       = spendingForMonth(viewKey);
+  const incomeEntries = incomeForMonth(viewKey);
+  const catBreakdown  = spendingByCategoryForMonth(viewKey);
+  const maxTotal      = catBreakdown.length ? catBreakdown[0].total : 1;
 
-  const currentYM  = (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`; })();
-  const isNow      = spendMonth === currentYM;
+  const [vy, vm]       = viewKey.split('-').map(Number);
+  const monthLabel     = new Date(vy, vm - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+  const isCurrentMonth = viewKey === _monthKey();
+
+  const searchTerm  = (search || '').toLowerCase().trim();
+  const allFiltered = spendFilter === 'All' ? entries : entries.filter((e) => e.category === spendFilter);
+  const filtered    = searchTerm
+    ? allFiltered.filter((e) =>
+        (e.name     || '').toLowerCase().includes(searchTerm) ||
+        (e.category || '').toLowerCase().includes(searchTerm) ||
+        (e.note     || '').toLowerCase().includes(searchTerm))
+    : allFiltered;
 
   const groups = {};
   filtered.forEach((e) => { if (!groups[e.date]) groups[e.date] = []; groups[e.date].push(e); });
   const sortedDates = Object.keys(groups).sort((a, b) => b.localeCompare(a));
 
-  const catBars = catBreakdown.slice(0, 8).map((c) => {
-    const budget    = AppData.budgets?.[c.name] || 0;
-    const hasBudget = budget > 0;
-    const pct       = hasBudget ? clamp((c.total / budget) * 100, 0, 100) : clamp((c.total / (catBreakdown[0]?.total || 1)) * 100, 0, 100);
-    const over      = hasBudget && c.total > budget;
+  const catBars = catBreakdown.slice(0, 6).map((c) => {
+    const budget     = AppData.budgets && AppData.budgets[c.name];
+    const pct        = budget ? Math.min((c.total / budget) * 100, 100) : (c.total / maxTotal) * 100;
+    const overBudget = budget && c.total > budget;
+    const budgetText = budget ? ` / ${fmt(budget)}` : '';
     return `<div class="spend-cat-row">
       <div class="spend-cat-row__label"><span>${esc(c.emoji)}</span><span class="spend-cat-row__name">${esc(c.name)}</span></div>
-      <div class="spend-cat-row__bar-wrap">${renderProgressBar(pct, 'light', over ? 'red' : 'green')}</div>
-      <span class="spend-cat-row__total ${over ? 'spend-cat-row__total--over' : ''}">${fmt(c.total)}${hasBudget ? `<span class="spend-cat-budget"> / ${fmt(budget)}</span>` : ''}</span>
+      <div class="spend-cat-row__bar-wrap">${renderProgressBar(pct, 'light', overBudget ? 'red' : 'green')}</div>
+      <span class="spend-cat-row__total${overBudget ? ' spend-cat-row__total--over' : ''}">${fmt(c.total)}${budgetText}</span>
     </div>`;
   }).join('');
 
@@ -337,35 +357,41 @@ function renderSpend(spendFilter, spendMonth) {
         <p class="section-heading mt-6">${friendlyDate(date)}</p>
         ${groups[date].map((e) => renderLedgerRow(e, false)).join('')}
       `).join('')
-    : `<div class="empty-state">No expenses logged for ${monthLabel(spendMonth)} 👍</div>`;
+    : `<div class="empty-state">${searchTerm ? `No results for "${esc(searchTerm)}"` : 'No expenses logged this month yet 👍'}</div>`;
 
-  const incomeForMonth = incomeByMonth().filter((g) => g.month === spendMonth);
-  const incomeRows = incomeForMonth.length ? incomeForMonth.map(({ label, entries: inc }) => `
-    <p class="section-heading mt-6">💵 Income — ${esc(label)}</p>
-    <div class="income-this-month">${inc.slice(0, 10).map((e) => renderLedgerRow(e, false)).join('')}</div>
-  `).join('') : '';
+  const incomeRows = incomeEntries.length ? `
+    <p class="section-heading mt-6">💵 Income — ${esc(monthLabel)}</p>
+    <div class="income-this-month">${incomeEntries.map((e) => renderLedgerRow(e, false)).join('')}</div>
+  ` : '';
 
   return `
     <div class="hero hero--green">
-      <div class="month-nav">
-        <button class="month-nav__btn" data-action="prev-spend-month" aria-label="Previous month">${ICON_CHEVRON_LEFT}</button>
-        <p class="hero__label">${monthLabel(spendMonth)}</p>
-        <button class="month-nav__btn ${isNow ? 'month-nav__btn--disabled' : ''}" data-action="next-spend-month" aria-label="Next month" ${isNow ? 'disabled' : ''}>${ICON_CHEVRON_RIGHT}</button>
-      </div>
+      <p class="hero__label">Spent This Month</p>
       <p class="hero__amount">${fmt(entries.reduce((s, e) => s + e.amount, 0))}</p>
       <p class="hero__sub">${entries.length} transaction${entries.length !== 1 ? 's' : ''} logged</p>
-      ${isNow && thisMonthIncome() > 0 ? `<p class="hero__rate">Saved ${Math.round(savingsRate())}% of income this month</p>` : ''}
+      ${isCurrentMonth && thisMonthIncomeTotal() > 0 ? `<p class="hero__rate">Saved ${Math.round(savingsRate())}% of income this month</p>` : ''}
     </div>
     ${(() => { const s = spendingStreakDays(); return s >= 2 ? `<div class="streak-badge">🔥 ${s}-day logging streak</div>` : ''; })()}
-    <div class="spend-actions">
-      <button class="btn btn--primary btn--icon spend-actions__primary" data-action="add-expense">${ICON_PLUS} Log an Expense</button>
+    <div class="month-nav">
+      <button class="month-nav__btn" data-action="prev-month">‹</button>
+      <span class="month-nav__label">${esc(monthLabel)}</span>
+      <button class="month-nav__btn" data-action="next-month"${isCurrentMonth ? ' disabled' : ''}>›</button>
+    </div>
+    <div class="spend-btn-stack">
+      <button class="btn btn--primary btn--icon" data-action="add-expense">${ICON_PLUS} Log an Expense</button>
       <button class="btn btn--outline-green btn--icon" data-action="start-csv-import">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        Import CSV
+        Import Bank CSV
       </button>
-      <button class="btn btn--outline-green btn--icon" data-action="show-budget-settings">🎯 Budgets</button>
     </div>
-    ${catBreakdown.length ? `<p class="section-heading mt-6">📊 ${monthLabel(spendMonth)} by Category</p><div class="card">${catBars}</div>` : ''}
+    <div class="spend-tools">
+      <button class="btn btn--subtle" data-action="show-budget-settings">💰 Budgets</button>
+      <button class="btn btn--subtle" data-action="show-ytd-summary">📅 YTD</button>
+      <button class="btn btn--subtle" data-action="export-csv">📤 Export</button>
+    </div>
+    <input id="spend-search" class="spend-search" type="search"
+           placeholder="Search transactions…" value="${esc(searchTerm)}" autocomplete="off" />
+    ${catBreakdown.length ? `<p class="section-heading mt-6">📊 ${esc(monthLabel)} by Category</p><div class="card">${catBars}</div>` : ''}
     <div class="chips mt-6">${chips}</div>
     ${txRows}
     ${incomeRows}`;

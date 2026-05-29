@@ -5,8 +5,59 @@
 
 /* eslint-disable no-unused-vars */
 
-const ANTHROPIC_MODEL = 'claude-opus-4-5';
-const AI_PROXY_URL    = '/api/ai/proxy';
+const API_KEY_STORAGE = 'family-budget-anthropic-key';
+const ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001'; // fast + cheap for vision tasks
+const ANTHROPIC_URL   = 'https://api.anthropic.com/v1/messages';
+
+/* ── API Key ─────────────────────────────────────────────── */
+
+/** @returns {string|null} */
+function getApiKey() {
+  try { return localStorage.getItem(API_KEY_STORAGE); } catch { return null; }
+}
+
+/** @param {string} key */
+function saveApiKey(key) { localStorage.setItem(API_KEY_STORAGE, key.trim()); }
+
+function showApiKeySetup() {
+  showModal('Set Up Receipt Scanning', `
+    <div class="info-panel info-panel--green">
+      <strong>One-time setup:</strong><br>
+      Go to <strong>console.anthropic.com</strong>, create a free account, and copy your API key. Receipt scanning costs fractions of a cent per scan.
+    </div>
+    <div><label class="form-label" for="f-apikey">Anthropic API Key</label>
+      <input id="f-apikey" class="form-input form-input--mono" type="password" placeholder="sk-ant-api03-..." autocomplete="off" autocorrect="off" autocapitalize="none" />
+    </div>
+    <button class="btn btn--primary" data-action="save-api-key">✅ Save &amp; Continue</button>
+    <p class="sync-note">🔒 Stored on this device only</p>
+  `);
+}
+
+function saveApiKeyAndContinue() {
+  const key = val('f-apikey');
+  if (!key || !key.startsWith('sk-ant-')) { alert('Please enter a valid Anthropic API key (starts with sk-ant-)'); return; }
+  saveApiKey(key);
+  showReceiptSourcePicker();
+}
+
+function showApiKeyModal() {
+  const existing = getApiKey();
+  showModal('Receipt Scan Settings', `
+    <div class="info-panel info-panel--green">Your API key is stored only on this device.</div>
+    <div><label class="form-label" for="f-apikey">API Key ${existing ? '<span style="color:#1b4332">(✓ configured)</span>' : ''}</label>
+      <input id="f-apikey" class="form-input form-input--mono" type="password" placeholder="${existing ? '••••••••••••' : 'sk-ant-api03-...'}" autocomplete="off" autocorrect="off" autocapitalize="none" />
+    </div>
+    <button class="btn btn--primary" data-action="save-api-key">💾 Save Key</button>
+    ${existing ? '<button class="btn btn--outline-red" data-action="clear-api-key">🗑 Remove Key</button>' : ''}
+    <p class="sync-note">Get a free key at <strong>console.anthropic.com</strong></p>
+  `);
+}
+
+function clearApiKey() {
+  if (!confirm('Remove API key? Receipt scanning will stop working.')) return;
+  localStorage.removeItem(API_KEY_STORAGE);
+  hideModal();
+}
 
 /* ── Source Picker ───────────────────────────────────────── */
 
@@ -80,7 +131,10 @@ function showScanningLoader() {
  * @param {string} mimeType
  */
 async function scanReceiptWithClaude(base64Image, mimeType) {
-  const catNames = allSpendingCategories().map((c) => c.name).join(', ');
+  const apiKey = getApiKey();
+  if (!apiKey) { showApiKeySetup(); return; }
+
+  const catNames = SPENDING_CATEGORIES.map((c) => c.name).join(', ');
   const prompt   = `You are a receipt parser. Analyze this receipt or order confirmation and extract purchase details.
 Return ONLY a valid JSON object with no other text, markdown, or explanation:
 {"store":"merchant name","amount":0.00,"date":"YYYY-MM-DD","category":"best match","note":"optional short note max 40 chars"}
@@ -93,9 +147,14 @@ Rules:
 Always return valid JSON.`;
 
   try {
-    const response = await fetch(AI_PROXY_URL, {
+    const response = await fetch(ANTHROPIC_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
       body: JSON.stringify({
         model: ANTHROPIC_MODEL, max_tokens: 256,
         messages: [{ role: 'user', content: [
@@ -105,8 +164,8 @@ Always return valid JSON.`;
       }),
     });
 
-    if (response.status === 503) { showScanError('Receipt scanning is not enabled on this server.'); return; }
-    if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e?.error?.message || `Error ${response.status}`); }
+    if (response.status === 401) { showScanError('Invalid API key. Check your key in Receipt Scan Settings.'); return; }
+    if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e?.error?.message || `API error ${response.status}`); }
 
     const data    = await response.json();
     const rawText = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
@@ -133,8 +192,13 @@ function _parseReceiptJson(text) {
 
 /** @param {{ store: string, amount: number, date: string, category: string, note: string }} data */
 function showReceiptConfirmForm(data) {
-  const catGrid = _buildCatGrid(data.category);
-  const match   = allSpendingCategories().find((c) => c.name === data.category);
+  const catGrid = SPENDING_CATEGORIES.map((c) => `
+    <button class="cat-picker-btn ${c.name === data.category ? 'cat-picker-btn--active' : ''}"
+            data-action="pick-spend-cat" data-cat="${esc(c.name)}" aria-label="${esc(c.name)}">
+      <span class="cat-picker-btn__emoji">${c.emoji}</span>
+      <span class="cat-picker-btn__name">${esc(c.name)}</span>
+    </button>`).join('');
+  const match = SPENDING_CATEGORIES.find((c) => c.name === data.category);
 
   showModal('Confirm & Save', `
     <div class="info-panel info-panel--green">✅ Receipt scanned! Review and tap Save.</div>
@@ -172,7 +236,7 @@ function showScanError(message) {
   `);
 }
 
-/** Main entry point for receipt scanning. */
+/** Main entry — checks for API key first */
 function startReceiptScan() {
-  showReceiptSourcePicker();
+  if (!getApiKey()) { showApiKeySetup(); } else { showReceiptSourcePicker(); }
 }
