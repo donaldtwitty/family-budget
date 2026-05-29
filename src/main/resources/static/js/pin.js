@@ -5,9 +5,24 @@
 
 /* eslint-disable no-unused-vars */
 
-const PIN_HASH_KEY   = 'family-budget-pin-hash';
-const PIN_MAX_DIGITS = 6;
-const PIN_MIN_DIGITS = 4;
+const PIN_HASH_KEY    = 'family-budget-pin-hash';
+const PIN_SESSION_KEY = 'family-budget-pin-session';
+const PIN_GRACE_MS    = 5 * 60 * 1000; // 5 minutes — refresh within this window skips the prompt
+const PIN_MAX_DIGITS  = 6;
+const PIN_MIN_DIGITS  = 4;
+
+/** @returns {boolean} true if the PIN was entered recently enough to skip re-prompting */
+function _isSessionValid() {
+  try {
+    const ts = sessionStorage.getItem(PIN_SESSION_KEY);
+    return !!ts && (Date.now() - parseInt(ts, 10)) < PIN_GRACE_MS;
+  } catch { return false; }
+}
+
+/** Stamps the current time so the next refresh within the grace window is free */
+function _stampSession() {
+  try { sessionStorage.setItem(PIN_SESSION_KEY, String(Date.now())); } catch { /* ignore */ }
+}
 
 /** @returns {string|null} */
 function getStoredPinHash() { try { return localStorage.getItem(PIN_HASH_KEY); } catch { return null; } }
@@ -124,6 +139,7 @@ function _dismissPin() {
   const screen = document.getElementById('pin-screen');
   if (screen) { screen.classList.add('pin-screen--exit'); setTimeout(() => screen.remove(), 300); }
   document.body.style.overflow = '';
+  _stampSession();
 }
 
 function _pinToast(msg) {
@@ -159,11 +175,14 @@ function showPinSettings() {
   `);
 }
 
-/** Called from app.js init — shows PIN screen on every launch */
+/**
+ * Called from app.js init.
+ * - If a PIN is set and the session has expired, show the unlock screen.
+ * - If a PIN is set and the session is still valid (recent refresh), skip it.
+ * - If no PIN is set, do nothing — creation is opt-in via Home → PIN Lock.
+ */
 function initPinLock() {
-  if (hasPinConfigured()) {
+  if (hasPinConfigured() && !_isSessionValid()) {
     showPinScreen('unlock');
-  } else {
-    showPinScreen('create', 'Choose a 4–6 digit PIN to protect your budget');
   }
 }

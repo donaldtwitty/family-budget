@@ -35,11 +35,14 @@ function numVal(id) { const el = document.getElementById(id); return el ? parseF
 /** @returns {boolean} */
 function checkVal(id) { const el = document.getElementById(id); return el ? el.checked : false; }
 
-/** @returns {string} <option> elements for bill categories */
+/** @returns {string} <option> elements for all bill categories + a Custom entry */
 function catOptions(sel) {
-  return BILL_CATEGORIES.map((c) =>
+  const all      = allBillCategories();
+  const isCustom = sel && !all.includes(sel); // value isn't in any known list → treat as custom
+  const options  = all.map((c) =>
     `<option value="${esc(c)}"${c === sel ? ' selected' : ''}>${esc(c)}</option>`
   ).join('');
+  return options + `<option value="__custom__"${isCustom ? ' selected' : ''}>+ Custom…</option>`;
 }
 
 /** @returns {string} <option> elements for accounts */
@@ -132,8 +135,9 @@ function saveIncomeEntry(incomeId) {
   const date   = val('f-date') || todayISO();
   const note   = val('f-note');
   if (amount <= 0) { alert('Please enter a valid amount.'); return; }
-  logTransaction({ type: 'income', name: inc.name, amount, date, category: 'Income', accountId: inc.accountId, incomeId, note });
+  const incId = logTransaction({ type: 'income', name: inc.name, amount, date, category: 'Income', accountId: inc.accountId, incomeId, note });
   hideModal();
+  showUndoToast(incId, `Logged ${inc.name}`);
 }
 
 function saveIncomeManual() {
@@ -143,8 +147,9 @@ function saveIncomeManual() {
   const accountId = val('f-account') || AppData.accounts[0].id;
   const note   = val('f-note');
   if (!name || amount <= 0) { alert('Please fill all fields.'); return; }
-  logTransaction({ type: 'income', name, amount, date, category: 'Income', accountId, incomeId: null, note });
+  const manId = logTransaction({ type: 'income', name, amount, date, category: 'Income', accountId, incomeId: null, note });
   hideModal();
+  showUndoToast(manId, `Logged ${name}`);
 }
 
 /* ── Pay Bill ────────────────────────────────────────────── */
@@ -195,10 +200,8 @@ function saveBillPayment(billId) {
   const note   = val('f-note');
   if (amount <= 0) { alert('Please enter a valid amount.'); return; }
 
-  // Log the ledger transaction (deducts from account balance)
-  logTransaction({ type: 'bill', name: bill.name, amount, date, category: bill.cat, accountId: bill.accountId, billId, note });
+  const entryId = logTransaction({ type: 'bill', name: bill.name, amount, date, category: bill.cat, accountId: bill.accountId, billId, note });
 
-  // If linked to a debt, reduce its balance by the principal portion paid
   if (bill.debtId) {
     AppData.debts = AppData.debts.map((d) => {
       if (d.id !== bill.debtId) return d;
@@ -211,6 +214,106 @@ function saveBillPayment(billId) {
   }
 
   hideModal();
+  showUndoToast(entryId, `Paid ${bill.name}`);
+  const diff = Math.abs(amount - bill.amount);
+  if (diff > 0.01) {
+    const msg = `You paid ${fmt(amount)}, which is ${fmt(diff)} ${amount > bill.amount ? 'more' : 'less'} than the usual ${fmt(bill.amount)}. Update the bill amount?`;
+    if (confirm(msg)) {
+      AppData.bills = AppData.bills.map((b) => b.id === billId ? { ...b, amount } : b);
+      saveAppData();
+    }
+  }
+}
+
+/* ── Undo Toast ──────────────────────────────────────────── */
+
+/**
+ * Shows a brief floating toast with an Undo button after logging a transaction.
+ * @param {string} transactionId
+ * @param {string} [label]
+ */
+function showUndoToast(transactionId, label) {
+  const existing = document.getElementById('undo-toast');
+  if (existing) existing.remove();
+  const toast = document.createElement('div');
+  toast.id        = 'undo-toast';
+  toast.className = 'undo-toast';
+  toast.innerHTML = `<span class="undo-toast__msg">${esc(label || 'Transaction logged')}</span>
+    <button class="undo-toast__btn" id="undo-toast-btn">Undo</button>`;
+  document.body.appendChild(toast);
+  const timer = setTimeout(() => toast.remove(), 5000);
+  requestAnimationFrame(() => toast.classList.add('undo-toast--visible'));
+  document.getElementById('undo-toast-btn').addEventListener('click', () => {
+    clearTimeout(timer); toast.remove();
+    deleteTransaction(transactionId); render();
+  });
+}
+
+/* ── Account Transfer ────────────────────────────────────── */
+
+function showTransferModal() {
+  if (AppData.accounts.length < 2) { alert('You need at least two accounts to transfer between.'); return; }
+  showModal('Transfer Between Accounts', `
+    <div class="form-grid-2">
+      <div>
+        <label class="form-label" for="f-from">From</label>
+        <select id="f-from" class="form-input">${accountOptions(AppData.accounts[0].id)}</select>
+      </div>
+      <div>
+        <label class="form-label" for="f-to">To</label>
+        <select id="f-to" class="form-input">${accountOptions(AppData.accounts[1].id)}</select>
+      </div>
+    </div>
+    <div>
+      <label class="form-label" for="f-amount">Amount ($)</label>
+      <input id="f-amount" class="form-input" type="number" placeholder="0.00" min="0" step="0.01" />
+    </div>
+    <div>
+      <label class="form-label" for="f-date">Date</label>
+      <input id="f-date" class="form-input" type="date" value="${todayISO()}" />
+    </div>
+    <button class="btn btn--primary" data-action="save-transfer">⇄ Transfer Funds</button>
+  `);
+}
+
+function saveTransfer() {
+  const fromId = val('f-from');
+  const toId   = val('f-to');
+  const amount = numVal('f-amount');
+  const date   = val('f-date') || todayISO();
+  if (fromId === toId) { alert('From and To accounts must be different.'); return; }
+  if (amount <= 0)     { alert('Please enter a valid amount.'); return; }
+  const fromAcc = AppData.accounts.find((a) => a.id === fromId);
+  const toAcc   = AppData.accounts.find((a) => a.id === toId);
+  const label   = `Transfer to ${toAcc?.name || ''}`;
+  logTransaction({ type: 'transfer-out', name: label, amount, date, category: 'Transfer', accountId: fromId });
+  logTransaction({ type: 'transfer-in',  name: `Transfer from ${fromAcc?.name || ''}`, amount, date, category: 'Transfer', accountId: toId });
+  hideModal();
+  showUndoToast('', `Transferred ${fmt(amount)}`); // undo not supported for paired entries; show informational toast only
+}
+
+/**
+ * One-tap payment: logs the bill at its exact amount with today's date.
+ * @param {string} billId
+ */
+function quickPayBill(billId) {
+  const bill = AppData.bills.find((b) => b.id === billId);
+  if (!bill) return;
+  const id = logTransaction({
+    type: 'bill', name: bill.name, amount: bill.amount,
+    date: todayISO(), category: bill.cat, accountId: bill.accountId,
+    billId: bill.id, note: '',
+  });
+  if (bill.debtId) {
+    AppData.debts = AppData.debts.map((d) => {
+      if (d.id !== bill.debtId) return d;
+      const monthlyInterest = d.rate > 0 ? d.balance * (d.rate / 100) / 12 : 0;
+      const principal       = Math.max(0, bill.amount - monthlyInterest);
+      return { ...d, balance: Math.max(0, d.balance - principal) };
+    });
+    saveAppData();
+  }
+  showUndoToast(id, `Paid ${bill.name}`);
 }
 
 /* ── Register Modal ──────────────────────────────────────── */
@@ -238,18 +341,51 @@ function showRegisterModal() {
 
   showModal('Account Register', `
     <div class="register-totals">${totals}</div>
+    <input id="register-search" class="form-input register-search" type="search" placeholder="Search transactions…" autocomplete="off" />
     <div class="register-entries">${rows}</div>
   `);
+
+  requestAnimationFrame(() => {
+    const input = document.getElementById('register-search');
+    if (!input) return;
+    input.addEventListener('input', () => {
+      const q = input.value.toLowerCase().trim();
+      document.querySelectorAll('#sh-body .ledger-row').forEach((row) => {
+        row.style.display = !q || (row.dataset.name || '').includes(q) ? '' : 'none';
+      });
+      document.querySelectorAll('.register-entries .section-heading').forEach((h) => {
+        let sib = h.nextElementSibling;
+        let any = false;
+        while (sib && !sib.classList.contains('section-heading')) {
+          if (sib.style.display !== 'none') any = true;
+          sib = sib.nextElementSibling;
+        }
+        h.style.display = any || !q ? '' : 'none';
+      });
+    });
+  });
 }
 
 /* ── Expense CRUD ────────────────────────────────────────── */
 
-function showExpenseForm() {
-  const catGrid = SPENDING_CATEGORIES.map((c) => `
-    <button class="cat-picker-btn" data-action="pick-spend-cat" data-cat="${esc(c.name)}" aria-label="${esc(c.name)}">
+function _buildCatGrid(selectedCat) {
+  const cats = allSpendingCategories();
+  const tiles = cats.map((c) => `
+    <button class="cat-picker-btn ${c.name === selectedCat ? 'cat-picker-btn--active' : ''}"
+            data-action="pick-spend-cat" data-cat="${esc(c.name)}" aria-label="${esc(c.name)}">
       <span class="cat-picker-btn__emoji">${c.emoji}</span>
       <span class="cat-picker-btn__name">${esc(c.name)}</span>
+      ${c.custom ? `<button class="cat-picker-btn__del" data-action="del-custom-cat" data-cat="${esc(c.name)}" aria-label="Remove ${esc(c.name)}">✕</button>` : ''}
     </button>`).join('');
+  return tiles + `
+    <button class="cat-picker-btn cat-picker-btn--add" data-action="add-custom-cat" aria-label="Add custom category">
+      <span class="cat-picker-btn__emoji">➕</span>
+      <span class="cat-picker-btn__name">Custom</span>
+    </button>`;
+}
+
+function showExpenseForm() {
+  const catGrid = _buildCatGrid('');
 
   showModal('Log an Expense', `
     <div class="receipt-scan-bar">
@@ -308,8 +444,55 @@ function pickSpendCategory(catName) {
   const hidden = document.getElementById('f-category');
   if (hidden) hidden.value = catName;
   const hint  = document.getElementById('cat-hint');
-  const match = SPENDING_CATEGORIES.find((c) => c.name === catName);
+  const match = allSpendingCategories().find((c) => c.name === catName);
   if (hint && match) { hint.textContent = `${match.emoji} ${match.name} selected`; hint.classList.add('cat-picker__hint--selected'); }
+}
+
+function showAddCustomCatForm() {
+  const currentCat = document.getElementById('f-category')?.value || '';
+  showModal('Add Custom Category', `
+    <div class="form-grid-2">
+      <div>
+        <label class="form-label" for="f-emoji">Emoji</label>
+        <input id="f-emoji" class="form-input form-input--emoji" type="text" maxlength="2" placeholder="💡" autocomplete="off" />
+      </div>
+      <div>
+        <label class="form-label" for="f-name">Category Name</label>
+        <input id="f-name" class="form-input" type="text" placeholder="e.g. Car Repairs" autocomplete="off" />
+      </div>
+    </div>
+    <button class="btn btn--primary" data-action="save-custom-cat" data-prev-cat="${esc(currentCat)}">✅ Add Category</button>
+  `);
+}
+
+function saveCustomCategory(prevCat) {
+  const emoji = val('f-emoji') || '💡';
+  const name  = val('f-name');
+  if (!name) { alert('Please enter a category name.'); return; }
+  if (allSpendingCategories().some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+    alert('A category with that name already exists.'); return;
+  }
+  AppData.customCategories = [...(AppData.customCategories || []), { name, emoji }];
+  saveAppData();
+  // Reopen expense form with the new category selected
+  showExpenseForm();
+  requestAnimationFrame(() => pickSpendCategory(name));
+}
+
+function deleteCustomCategory(catName) {
+  AppData.customCategories = (AppData.customCategories || []).filter((c) => c.name !== catName);
+  saveAppData();
+  const picker = document.getElementById('cat-picker');
+  if (picker) {
+    const currentCat = document.getElementById('f-category')?.value || '';
+    picker.innerHTML = _buildCatGrid(currentCat === catName ? '' : currentCat);
+    if (currentCat === catName) {
+      const hidden = document.getElementById('f-category');
+      if (hidden) hidden.value = '';
+      const hint = document.getElementById('cat-hint');
+      if (hint) { hint.textContent = 'Tap a category above'; hint.classList.remove('cat-picker__hint--selected'); }
+    }
+  }
 }
 
 function saveExpense() {
@@ -322,8 +505,9 @@ function saveExpense() {
   if (!category) { alert('Please select a category.'); return; }
   if (!store)    { alert('Please enter a store or description.'); return; }
   if (amount <= 0) { alert('Please enter a valid amount.'); return; }
-  logTransaction({ type: 'expense', name: store, amount, date, category, accountId, note });
+  const expId = logTransaction({ type: 'expense', name: store, amount, date, category, accountId, note });
   hideModal();
+  showUndoToast(expId, `Logged ${store}`);
 }
 
 /* ── Bill Template CRUD ──────────────────────────────────── */
@@ -349,7 +533,14 @@ function showBillForm(id) {
       <div><label class="form-label" for="f-amount">Amount ($)</label><input id="f-amount" class="form-input" type="number" placeholder="0.00" value="${bill?.amount || ''}" min="0" step="0.01" /></div>
       <div><label class="form-label" for="f-day">Due Day (1–31)</label><input id="f-day" class="form-input" type="number" placeholder="15" value="${bill?.day || ''}" min="1" max="31" /></div>
     </div>
-    <div><label class="form-label" for="f-cat">Category</label><select id="f-cat" class="form-input">${catOptions(bill?.cat || 'Housing')}</select></div>
+    <div>
+      <label class="form-label" for="f-cat">Category</label>
+      <select id="f-cat" class="form-input">${catOptions(bill?.cat || 'Housing')}</select>
+      <input id="f-cat-custom" class="form-input mt-6" type="text"
+             placeholder="Custom category name…" autocomplete="off"
+             style="display:none"
+             value="${bill?.cat && !allBillCategories().includes(bill.cat) ? esc(bill.cat) : ''}" />
+    </div>
     <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(bill?.accountId || AppData.accounts[0].id)}</select></div>
     <div>
       <label class="form-label" for="f-debt">Link to Debt <span class="form-hint-inline">(optional — payments will reduce the balance)</span></label>
@@ -358,16 +549,36 @@ function showBillForm(id) {
     <label class="form-checkbox"><input id="f-auto" type="checkbox" ${bill?.auto ? 'checked' : ''} /> Autopay <span class="form-checkbox__note">(auto-deducted)</span></label>
     <button class="btn btn--primary" data-action="save-bill" data-edit-id="${editId}">💾 ${bill ? 'Update' : 'Add'} Bill</button>
   `);
+
+  requestAnimationFrame(() => {
+    const sel    = document.getElementById('f-cat');
+    const custom = document.getElementById('f-cat-custom');
+    if (!sel || !custom) return;
+    const toggle = () => {
+      const isCustom = sel.value === '__custom__';
+      custom.style.display = isCustom ? '' : 'none';
+      if (isCustom) custom.focus();
+    };
+    toggle(); // show on open if editing a custom-cat bill
+    sel.addEventListener('change', toggle);
+  });
 }
 
 function saveBill(editId) {
   const name      = val('f-name');
   const amount    = numVal('f-amount');
   const day       = numVal('f-day');
-  const cat       = val('f-cat');
+  let   cat       = val('f-cat');
   const accountId = val('f-account') || AppData.accounts[0].id;
   const debtId    = val('f-debt') || null;
   const auto      = checkVal('f-auto');
+  if (cat === '__custom__') {
+    cat = val('f-cat-custom').trim();
+    if (!cat) { alert('Please enter a custom category name.'); return; }
+    if (!AppData.customBillCategories.includes(cat)) {
+      AppData.customBillCategories = [...AppData.customBillCategories, cat];
+    }
+  }
   if (!name || amount <= 0 || day < 1 || day > 31) { alert('Please fill all fields correctly.'); return; }
   if (editId) {
     AppData.bills = AppData.bills.map((b) => b.id === editId ? { ...b, name, amount, day, cat, accountId, debtId, auto } : b);
@@ -430,15 +641,24 @@ function showContributeForm(id) {
   showModal(`Add to ${goal.name}`, `
     <p class="form-hint">${fmt(goal.saved)} saved of ${fmt(goal.target)} goal</p>
     <div><label class="form-label" for="f-amount">Amount to Add ($)</label><input id="f-amount" class="form-input" type="number" placeholder="100" min="0" step="0.01" /></div>
+    <div><label class="form-label" for="f-account">Deduct from Account</label><select id="f-account" class="form-input">${accountOptions(AppData.accounts[0].id)}</select></div>
+    <p class="sync-note">This will reduce your account balance to keep it in sync.</p>
     <button class="btn btn--primary" data-action="add-funds" data-id="${esc(id)}">✅ Add Funds</button>
   `);
 }
 
 function addFunds(id) {
-  const amount = numVal('f-amount');
+  const amount    = numVal('f-amount');
+  const accountId = val('f-account') || AppData.accounts[0].id;
   if (!amount || amount <= 0) { alert('Enter a valid amount.'); return; }
+  const goal = AppData.goals.find((g) => g.id === id);
+  if (!goal) return;
   AppData.goals = AppData.goals.map((g) => g.id === id ? { ...g, saved: Math.min(g.target, g.saved + amount) } : g);
-  saveAppData(); hideModal();
+  logTransaction({
+    type: 'goal', name: `${goal.name} — contribution`,
+    amount, date: todayISO(), category: 'Savings', accountId, note: 'goal contribution',
+  });
+  hideModal();
 }
 
 /* ── Debt CRUD ───────────────────────────────────────────── */
@@ -520,21 +740,62 @@ function deleteIncome(id) {
 /* ── Account Management ──────────────────────────────────── */
 
 function showAccountForm(id) {
-  const acc    = id ? AppData.accounts.find((a) => a.id === id) : null;
-  const editId = acc ? esc(acc.id) : '';
+  const acc      = id ? AppData.accounts.find((a) => a.id === id) : null;
+  const editId   = acc ? esc(acc.id) : '';
+  const curColor = acc?.color || ACCOUNT_COLORS[0];
+  const isPreset = ACCOUNT_COLORS.includes(curColor);
+  const swatches = ACCOUNT_COLORS.map((c) =>
+    `<button class="color-swatch ${c === curColor ? 'color-swatch--active' : ''}"
+             data-action="pick-color" data-color="${c}"
+             style="background:${c}" aria-label="${c}"></button>`
+  ).join('');
   showModal(acc ? 'Edit Account' : 'Add Account', `
-    <div><label class="form-label" for="f-name">Account Name</label><input id="f-name" class="form-input" type="text" placeholder="e.g. Checking" value="${esc(acc?.name || '')}" autocomplete="off" /></div>
+    <div>
+      <label class="form-label" for="f-name">Account Name</label>
+      <input id="f-name" class="form-input" type="text" placeholder="e.g. Checking" value="${esc(acc?.name || '')}" autocomplete="off" />
+    </div>
+    <div>
+      <label class="form-label" for="f-opening">Current Balance ($)
+        <span class="form-hint-inline">(your actual bank balance right now)</span>
+      </label>
+      <input id="f-opening" class="form-input" type="number" placeholder="0.00"
+             value="${acc?.openingBalance ?? 0}" min="0" step="0.01" />
+    </div>
+    <div>
+      <label class="form-label">Accent Color</label>
+      <div class="color-swatches">
+        ${swatches}
+        <input type="color" id="f-color-picker" class="color-swatch color-swatch--wheel ${!isPreset ? 'color-swatch--active' : ''}"
+               value="${esc(curColor)}" title="Custom color" aria-label="Custom color" />
+      </div>
+      <input type="hidden" id="f-color" value="${esc(curColor)}" />
+    </div>
+    <p class="sync-note">Transactions you log will be added on top of this starting balance.</p>
     <button class="btn btn--primary" data-action="save-account" data-edit-id="${editId}">💾 ${acc ? 'Update' : 'Add'} Account</button>
   `);
+
+  requestAnimationFrame(() => {
+    const wheel = document.getElementById('f-color-picker');
+    if (wheel) {
+      wheel.addEventListener('input', () => {
+        document.querySelectorAll('.color-swatch:not(.color-swatch--wheel)').forEach((s) => s.classList.remove('color-swatch--active'));
+        wheel.classList.add('color-swatch--active');
+        const inp = document.getElementById('f-color');
+        if (inp) inp.value = wheel.value;
+      });
+    }
+  });
 }
 
 function saveAccount(editId) {
-  const name = val('f-name');
+  const name    = val('f-name');
+  const opening = numVal('f-opening');
+  const color   = val('f-color') || ACCOUNT_COLORS[0];
   if (!name) { alert('Please enter an account name.'); return; }
   if (editId) {
-    AppData.accounts = AppData.accounts.map((a) => a.id === editId ? { ...a, name } : a);
+    AppData.accounts = AppData.accounts.map((a) => a.id === editId ? { ...a, name, openingBalance: opening, color } : a);
   } else {
-    AppData.accounts.push({ id: uid(), name, color: '#1b4332' });
+    AppData.accounts.push({ id: uid(), name, color, openingBalance: opening });
   }
   saveAppData(); hideModal();
 }
@@ -561,6 +822,8 @@ function showSyncModal() {
     <div><label class="form-label" for="f-import">Import Code</label><textarea id="f-import" class="form-input form-input--mono" placeholder="Paste the export code here…"></textarea></div>
     <button class="btn btn--primary" data-action="import-data">⬇️ Import &amp; Sync</button>
     <p class="sync-note">⚠ Importing replaces all data on this phone</p>
+    <hr class="sync-divider" />
+    <button class="btn btn--outline-green" data-action="export-csv">📥 Export Transactions as CSV</button>
     <hr class="sync-divider" />
     <p class="danger-zone-label">⚠ Danger Zone</p>
     <button class="btn btn--outline-red" data-action="show-reset-confirm">🗑 Reset All Data…</button>
@@ -634,6 +897,118 @@ function importData() {
     saveAppData(); hideModal();
     alert('✅ Data imported successfully!');
   } catch { alert('❌ Invalid code. Make sure you copied the full code.'); }
+}
+
+/* ── Bill Payment History ────────────────────────────────── */
+
+function showBillHistoryModal(billId) {
+  const bill = AppData.bills.find((b) => b.id === billId);
+  if (!bill) return;
+  const payments = AppData.ledger
+    .filter((e) => e.type === 'bill' && e.billId === billId)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 12);
+
+  const rows = payments.length
+    ? payments.map((e) => `
+        <div class="history-row">
+          <span class="history-row__date">${friendlyDate(e.date)}</span>
+          <span class="history-row__amt">${fmt(e.amount)}</span>
+          ${e.note ? `<span class="history-row__note">${esc(e.note)}</span>` : ''}
+        </div>`).join('')
+    : '<div class="empty-state">No payments recorded yet.</div>';
+
+  showModal(`${bill.name} — Payment History`, `
+    <div class="info-panel info-panel--green">Showing last ${payments.length} payment${payments.length !== 1 ? 's' : ''} · Expected ${fmt(bill.amount)}/mo</div>
+    ${rows}
+  `);
+}
+
+/* ── Account Breakdown ───────────────────────────────────── */
+
+function showAccountBreakdownModal(accountId) {
+  const acc = AppData.accounts.find((a) => a.id === accountId);
+  if (!acc) return;
+
+  const opening  = acc.openingBalance || 0;
+  const entries  = AppData.ledger.filter((e) => e.accountId === accountId);
+  const income   = entries.filter((e) => e.type === 'income').reduce((s, e) => s + e.amount, 0);
+  const outgoing = entries.filter((e) => e.type !== 'income').reduce((s, e) => s + e.amount, 0);
+  const balance  = realBalance(accountId);
+  const unpaid   = AppData.bills.filter((b) => b.accountId === accountId && getBillStatus(b) !== 'paid');
+  const safe     = safeToSpend(accountId);
+
+  const billLines = unpaid.length
+    ? unpaid.sort((a, b) => a.day - b.day).map((b) => `
+        <div class="breakdown-row">
+          <span class="breakdown-row__name">${esc(b.name)} <span class="breakdown-row__due">due ${ord(b.day)}</span></span>
+          <span class="breakdown-row__amt">−${fmt(b.amount)}</span>
+        </div>`).join('')
+    : '<p class="breakdown-row breakdown-row--none">No unpaid bills this cycle 🎉</p>';
+
+  showModal(`${acc.name} — Breakdown`, `
+    <div class="breakdown-section">
+      ${opening ? `<div class="breakdown-row"><span class="breakdown-row__name">Opening balance</span><span class="breakdown-row__amt">${fmt(opening)}</span></div>` : ''}
+      <div class="breakdown-row breakdown-row--income"><span class="breakdown-row__name">+ Income received</span><span class="breakdown-row__amt">${fmt(income)}</span></div>
+      <div class="breakdown-row breakdown-row--out"><span class="breakdown-row__name">− Payments &amp; expenses</span><span class="breakdown-row__amt">${fmt(outgoing)}</span></div>
+      <div class="breakdown-row breakdown-row--total"><span class="breakdown-row__name"><strong>Current balance</strong></span><span class="breakdown-row__amt"><strong>${fmt(balance)}</strong></span></div>
+    </div>
+    <p class="section-heading mt-6">Unpaid bills this cycle</p>
+    <div class="breakdown-section">${billLines}</div>
+    <div class="breakdown-row breakdown-row--safe">
+      <span class="breakdown-row__name"><strong>Safe to Spend</strong></span>
+      <span class="breakdown-row__amt breakdown-row__amt--safe"><strong>${fmt(safe)}</strong></span>
+    </div>
+  `);
+}
+
+/* ── Budget Settings ─────────────────────────────────────── */
+
+function showBudgetSettingsModal() {
+  const inputs = allSpendingCategories().map((c) => {
+    const cur = AppData.budgets?.[c.name] || '';
+    return `<div class="budget-row">
+      <label class="budget-row__label" for="bgt-${esc(c.name)}">${c.emoji} ${esc(c.name)}</label>
+      <input id="bgt-${esc(c.name)}" class="form-input budget-row__input" type="number"
+             placeholder="No limit" min="0" step="1" value="${cur}" />
+    </div>`;
+  }).join('');
+
+  showModal('Monthly Spending Budgets', `
+    <div class="info-panel info-panel--green">Set optional monthly limits per category. The spending bar will turn red when you exceed the limit.</div>
+    <div class="budget-grid">${inputs}</div>
+    <button class="btn btn--primary" data-action="save-budgets">💾 Save Budgets</button>
+  `);
+}
+
+function saveBudgets() {
+  const budgets = {};
+  allSpendingCategories().forEach((c) => {
+    const el  = document.getElementById(`bgt-${c.name}`);
+    const val = el ? parseFloat(el.value) : 0;
+    if (val > 0) budgets[c.name] = val;
+  });
+  AppData.budgets = budgets;
+  saveAppData();
+  hideModal();
+}
+
+/* ── Export to CSV ───────────────────────────────────────── */
+
+function exportLedgerToCsv() {
+  const q    = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['Date', 'Type', 'Description', 'Category', 'Account', 'Amount', 'Note'].map(q).join(',')];
+  getSortedLedger().forEach((e) => {
+    const acc    = AppData.accounts.find((a) => a.id === e.accountId);
+    const signed = (e.type === 'income' || e.type === 'transfer-in') ? e.amount : -e.amount;
+    rows.push([e.date, e.type, e.name, e.category || '', acc?.name || '', signed.toFixed(2), e.note || ''].map(q).join(','));
+  });
+  const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+  const url  = URL.createObjectURL(blob);
+  const a    = Object.assign(document.createElement('a'), { href: url, download: `family-budget-${todayISO()}.csv` });
+  a.click();
+  URL.revokeObjectURL(url);
+  hideModal();
 }
 
 /* ── Install Modal ───────────────────────────────────────── */

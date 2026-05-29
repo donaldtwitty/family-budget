@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -27,6 +27,7 @@
         <p class="app-month" id="hlbl"></p>
       </div>
       <div class="hdr-right">
+        <button class="dark-mode-btn" id="dark-mode-btn" data-action="toggle-dark-mode" aria-label="Toggle dark mode" title="Toggle dark mode">🌙</button>
         <p class="save-msg" id="savemsg" aria-live="polite"></p>
       </div>
     </div>
@@ -50,13 +51,14 @@
       <span>Home</span>
     </button>
 
-    <button class="nav-tab" data-action="set-tab" data-tab="bills">
+    <button class="nav-tab" data-action="set-tab" data-tab="bills" style="position:relative">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/>
         <line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/>
         <line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
       </svg>
       <span>Bills</span>
+      <span class="nav-badge" id="bills-badge" aria-label="bills due soon"></span>
     </button>
 
     <button class="nav-tab nav-tab--spend" data-action="set-tab" data-tab="spend" aria-label="Log spending">

@@ -103,12 +103,6 @@ async function _submitMessage() {
   const text  = input?.value.trim();
   if (!text) return;
 
-  if (!getApiKey()) {
-    toggleChat();
-    showApiKeySetup();
-    return;
-  }
-
   input.value = '';
   input.style.height = 'auto';
 
@@ -137,14 +131,9 @@ async function _submitMessage() {
 /* ── Claude API call ─────────────────────────────────────── */
 
 async function _callClaude() {
-  const response = await fetch(ANTHROPIC_URL, {
+  const response = await fetch(AI_PROXY_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': getApiKey(),
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model:      ANTHROPIC_MODEL,
       max_tokens: 1024,
@@ -153,7 +142,7 @@ async function _callClaude() {
     }),
   });
 
-  if (response.status === 401) throw new Error('Invalid API key — check your key in Receipt Scan Settings.');
+  if (response.status === 503) throw new Error('The budget assistant is not enabled on this server.');
   if (!response.ok) {
     const e = await response.json().catch(() => ({}));
     throw new Error(e?.error?.message || `API error ${response.status}`);

@@ -11,7 +11,6 @@ let _importState = null; // { transactions: Array, accountId: string }
 /* ── Entry point ─────────────────────────────────────────── */
 
 function startCsvImport() {
-  if (!getApiKey()) { showApiKeySetup(); return; }
   _showImportPicker();
 }
 
@@ -37,7 +36,7 @@ function _showImportPicker() {
     </label>
     <input id="f-csv-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain,text/tab-separated-values" class="receipt-file-input" aria-hidden="true" />
     <button class="btn btn--primary" data-action="process-csv-import">📊 Parse &amp; Categorize</button>
-    <p class="sync-note">Works with USAA, RBFCU, Chase, Bank of America, and most banks · max 250 rows</p>
+    <p class="sync-note">Works with USAA, RBFCU, Chase, Bank of America, and most banks · max 500 rows</p>
   `);
 
   requestAnimationFrame(() => {
@@ -65,10 +64,15 @@ async function processCsvImport() {
   _showImportLoading();
 
   try {
-    const text         = await _readFileAsText(file);
-    const transactions = await _parseWithClaude(text);
+    const rawText  = await _readFileAsText(file);
+    const lines    = rawText.split('\n');
+    const MAX_ROWS = 500;
+    const truncated = lines.length > MAX_ROWS + 1; // +1 for header row
+    const csvText  = truncated ? lines.slice(0, MAX_ROWS + 1).join('\n') : rawText;
+
+    const transactions = await _parseWithClaude(csvText);
     if (!transactions.length) throw new Error('No transactions found in this file. Make sure it is a CSV bank statement.');
-    _showImportPreview(transactions, accountId);
+    _showImportPreview(transactions, accountId, truncated);
   } catch (err) {
     console.error('CSV import error:', err);
     showModal('Import Failed', `
@@ -106,14 +110,7 @@ function _readFileAsText(file) {
  * @returns {Promise<Array<{date:string,description:string,amount:number,type:string,category:string,billName:string|null,incomeSource:string|null}>>}
  */
 async function _parseWithClaude(csvText) {
-  const apiKey = getApiKey();
-  if (!apiKey) { showApiKeySetup(); throw new Error('No API key configured.'); }
-
-  // Trim to first 250 data rows to keep prompt size reasonable
-  const lines  = csvText.split('\n');
-  const sample = lines.slice(0, 251).join('\n');
-
-  const catNames    = SPENDING_CATEGORIES.map((c) => c.name).join(', ');
+  const catNames    = allSpendingCategories().map((c) => c.name).join(', ');
   const billList    = AppData.bills.map((b) => b.name).join(', ');
   const incomeList  = AppData.income.map((i) => i.name).join(', ');
 
@@ -148,16 +145,11 @@ FIELD RULES:
 SKIP: header rows, rows with $0.00 amount, balance summary rows, rows with Status = "Pending"
 
 Bank data:
-${sample}`;
+${csvText}`;
 
-  const response = await fetch(ANTHROPIC_URL, {
+  const response = await fetch(AI_PROXY_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: ANTHROPIC_MODEL,
       max_tokens: 4096,
@@ -165,7 +157,7 @@ ${sample}`;
     }),
   });
 
-  if (response.status === 401) throw new Error('Invalid API key — check your key in Receipt Scan Settings.');
+  if (response.status === 503) throw new Error('CSV import is not enabled on this server.');
   if (!response.ok) {
     const e = await response.json().catch(() => ({}));
     throw new Error(e?.error?.message || `API error ${response.status}`);
@@ -195,13 +187,16 @@ function _isDuplicate(t) {
   return AppData.ledger.some((e) => e.date === t.date && Math.abs(e.amount - t.amount) < 0.01);
 }
 
-function _showImportPreview(transactions, accountId) {
+function _showImportPreview(transactions, accountId, truncated) {
   const tagged   = transactions.map((t) => ({ ...t, dup: _isDuplicate(t) }));
   const dupCount = tagged.filter((t) => t.dup).length;
   const newCount = tagged.length - dupCount;
+  const truncatedBanner = truncated
+    ? `<div class="info-panel info-panel--yellow">⚠ File had more than 500 rows — only the first 500 were imported. Export a shorter date range to capture all transactions.</div>`
+    : '';
 
   const rows = tagged.map((t, i) => {
-    const catOpts = SPENDING_CATEGORIES.map((c) =>
+    const catOpts = allSpendingCategories().map((c) =>
       `<option value="${esc(c.name)}"${c.name === t.category ? ' selected' : ''}>${esc(c.emoji)} ${esc(c.name)}</option>`
     ).join('');
     const matchBadge = t.billName
@@ -232,6 +227,7 @@ function _showImportPreview(transactions, accountId) {
   _importState = { transactions: tagged, accountId };
 
   showModal('Review Transactions', `
+    ${truncatedBanner}
     <div class="info-panel info-panel--green">
       Found <strong>${tagged.length}</strong> transactions · <strong id="import-count">${newCount}</strong> selected
       ${dupCount ? `· <span class="import-dup-badge">${dupCount} possible duplicate${dupCount > 1 ? 's' : ''} unchecked</span>` : ''}
