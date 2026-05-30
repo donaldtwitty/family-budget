@@ -120,14 +120,21 @@ button { font-family: var(--font-body); cursor: pointer; }
 .save-msg.ok  { color: var(--green-200); }
 .save-msg.err { color: var(--red-border); }
 
-/* Account cards — side by side */
+/* Account cards — horizontal scroll when 3+ accounts */
 .account-cards {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   gap: 8px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px; /* room for scrollbar on desktop */
 }
+.account-cards::-webkit-scrollbar { height: 3px; }
+.account-cards::-webkit-scrollbar-thumb { background: rgba(255,255,255,.3); border-radius: 2px; }
 
 .acc-card {
+  flex: 1 0 150px;       /* grows to fill at 2 accounts; 3+ triggers scroll */
+  scroll-snap-align: start;
   border-radius: var(--radius-md);
   padding: 10px 12px;
   background: rgba(255,255,255,.13);
@@ -137,6 +144,18 @@ button { font-family: var(--font-body); cursor: pointer; }
 .acc-card[data-state="negative"] { background: rgba(239,68,68,.25); }
 .acc-card[data-state="warning"]  { background: rgba(245,158,11,.20); }
 .acc-card[data-state="positive"] { background: rgba(255,255,255,.13); }
+
+.acc-card--add {
+  flex: 0 0 64px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; cursor: pointer; border: 2px dashed rgba(255,255,255,.35);
+  background: rgba(255,255,255,.06); color: rgba(255,255,255,.7);
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  border-radius: var(--radius-md); padding: 10px 6px; scroll-snap-align: start;
+  transition: background .15s, border-color .15s;
+}
+.acc-card--add:hover { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.6); color: white; }
+.acc-card--add__icon { font-size: 22px; line-height: 1; }
 
 .acc-card__name {
   font-size: 10px;
@@ -921,6 +940,7 @@ button { font-family: var(--font-body); cursor: pointer; }
 .budget-cat-row { display: flex; align-items: center; gap: 10px; }
 .budget-cat-label { display: flex; align-items: center; gap: 6px; flex: 1; font-size: 14px; font-weight: 600; cursor: default; }
 .budget-cat-input { width: 110px; padding: 8px 10px; }
+.budget-cat-name  { flex: 1; font-size: 14px; font-weight: 600; padding: 6px 8px; }
 
 /* ── Bill History ──────────────────────────────────────────── */
 .hist-entry {
@@ -1003,8 +1023,23 @@ button { font-family: var(--font-body); cursor: pointer; }
 .cat-picker-btn:hover .cat-picker-btn__del { display: block; }
 .cat-picker-btn { position: relative; }
 .acc-card__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-.acc-card__edit { background: none; border: none; padding: 2px; cursor: pointer; opacity: .5; color: inherit; line-height: 0; }
-.acc-card__edit:hover { opacity: 1; }
+.acc-card__actions { display: flex; gap: 4px; align-items: center; }
+.acc-card__edit {
+  background: rgba(255,255,255,.15);
+  border: none;
+  border-radius: 6px;
+  padding: 4px;
+  cursor: pointer;
+  color: white;
+  line-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.acc-card__edit svg  { width: 14px; height: 14px; stroke: white; fill: none; }
+.acc-card__edit:hover { background: rgba(255,255,255,.30); }
+.acc-card__del svg   { stroke: #fca5a5; }
+.acc-card__del:hover { background: rgba(239,68,68,.35); }
 
 /* ── Dark mode ─────────────────────────────────────────────── */
 [data-theme="dark"] { --dk-accent: #52b788; --dk-accent-dim: #2d6a4f; --text-primary: #e2e8f0; --text-secondary: #94a3b8; --text-muted: #64748b; --bg: #111827; --bg-muted: #1f2937; --bg-subtle: #283548; --white: #1f2937; --border: #374151; --green-100: #0d2118; --shadow-sm: 0 1px 4px rgba(0,0,0,.5); --shadow-md: 0 2px 12px rgba(0,0,0,.6); }

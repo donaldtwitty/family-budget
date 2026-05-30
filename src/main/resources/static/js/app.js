@@ -406,11 +406,22 @@ document.addEventListener('click', (event) => {
       break;
 
     // ── Account Management ─────────────────────────────────
+    case 'add-account':
+      showAccountForm(null);
+      break;
     case 'edit-account':
       showAccountForm(id);
       break;
     case 'save-account':
       saveAccount(editId);
+      render();
+      break;
+    case 'del-account':
+      event.stopPropagation();
+      deleteAccount(id);
+      break;
+    case 'confirm-del-account':
+      confirmDeleteAccount(id);
       render();
       break;
 

@@ -15,18 +15,27 @@ function updateHeader() {
   const container = document.getElementById('account-cards');
   if (!container) return;
 
-  // Rebuild cards if they don't exist
-  if (!document.getElementById(`acc-card-${AppData.accounts[0].id}`)) {
+  // Rebuild cards when account count changes or a card is missing
+  const renderedCount = container.querySelectorAll('.acc-card[id^="acc-card-"]').length;
+  if (renderedCount !== AppData.accounts.length) {
     container.innerHTML = AppData.accounts.map((acc) => `
-      <div class="acc-card" id="acc-card-${esc(acc.id)}" data-acc-id="${esc(acc.id)}"
-           data-action="edit-account" data-id="${esc(acc.id)}" role="button" tabindex="0"
-           title="Tap to edit account / set balance">
-        <p class="acc-card__name" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</p>
+      <div class="acc-card" id="acc-card-${esc(acc.id)}" data-acc-id="${esc(acc.id)}">
+        <div class="acc-card__header">
+          <p class="acc-card__name" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</p>
+          <div class="acc-card__actions">
+            <button class="acc-card__edit" data-action="edit-account" data-id="${esc(acc.id)}" aria-label="Edit ${esc(acc.name)}">${ICON_PENCIL}</button>
+            <button class="acc-card__edit acc-card__del" data-action="del-account" data-id="${esc(acc.id)}" aria-label="Delete ${esc(acc.name)}">${ICON_TRASH}</button>
+          </div>
+        </div>
         <p class="acc-card__safe-label">Safe to Spend</p>
-        <p class="acc-card__safe" id="safe-${esc(acc.id)}">—</p>
+        <p class="acc-card__safe" id="safe-${esc(acc.id)}" data-action="show-account-breakdown" data-id="${esc(acc.id)}" role="button" tabindex="0">—</p>
         <p class="acc-card__bal-label">Balance</p>
         <p class="acc-card__bal"  id="bal-${esc(acc.id)}">—</p>
-      </div>`).join('');
+      </div>`).join('') +
+      `<button class="acc-card acc-card--add" data-action="add-account" aria-label="Add account">
+        <span class="acc-card--add__icon">+</span>
+        <span>Add</span>
+      </button>`;
   }
 
   AppData.accounts.forEach((acc) => {
@@ -145,7 +154,7 @@ function renderLedgerRow(entry, showBalance) {
       <span class="ledger-row__emoji">${emoji}</span>
       <div class="ledger-row__info">
         <p class="ledger-row__name">${esc(entry.name)}</p>
-        <p class="ledger-row__meta">${esc(acc ? acc.name : '')}${entry.category ? ` · ${esc(entry.category)}` : ''}${entry.note ? ` · ${esc(entry.note)}` : ''}</p>
+        <p class="ledger-row__meta">${esc(acc ? acc.name : '')}${entry.category ? ` · ${esc(catDisplayName(entry.category))}` : ''}${entry.note ? ` · ${esc(entry.note)}` : ''}</p>
       </div>
       <div class="ledger-row__right">
         <span class="ledger-row__amount ledger-row__amount--${isPositive ? 'in' : 'out'}">
@@ -341,7 +350,7 @@ function renderSpend(spendFilter, viewKey, search) {
     const overBudget = budget && c.total > budget;
     const budgetText = budget ? ` / ${fmt(budget)}` : '';
     return `<div class="spend-cat-row">
-      <div class="spend-cat-row__label"><span>${esc(c.emoji)}</span><span class="spend-cat-row__name">${esc(c.name)}</span></div>
+      <div class="spend-cat-row__label"><span>${esc(c.emoji)}</span><span class="spend-cat-row__name">${esc(catDisplayName(c.name))}</span></div>
       <div class="spend-cat-row__bar-wrap">${renderProgressBar(pct, 'light', overBudget ? 'red' : 'green')}</div>
       <span class="spend-cat-row__total${overBudget ? ' spend-cat-row__total--over' : ''}">${fmt(c.total)}${budgetText}</span>
     </div>`;
@@ -349,7 +358,7 @@ function renderSpend(spendFilter, viewKey, search) {
 
   const usedCats = [...new Set(entries.map((e) => e.category))];
   const chips    = ['All', ...usedCats].map((c) =>
-    `<button class="chip ${spendFilter === c ? 'active' : ''}" data-action="set-spend-filter" data-filter="${esc(c)}">${esc(c)}</button>`
+    `<button class="chip ${spendFilter === c ? 'active' : ''}" data-action="set-spend-filter" data-filter="${esc(c)}">${esc(catDisplayName(c))}</button>`
   ).join('');
 
   const txRows = sortedDates.length

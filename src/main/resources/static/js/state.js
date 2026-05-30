@@ -132,6 +132,7 @@ function _migrate() {
   }
   if (!Array.isArray(AppData.customCategories))     AppData.customCategories     = [];
   if (!Array.isArray(AppData.customBillCategories)) AppData.customBillCategories = [];
+  if (typeof AppData.otherLabel !== 'string') AppData.otherLabel = '';
   // Ensure all accounts have openingBalance
   AppData.accounts = AppData.accounts.map((a) => ({ ...a, openingBalance: a.openingBalance ?? 0 }));
 }
@@ -458,6 +459,17 @@ function spendingStreakDays() {
   let streak = 0;
   while (dates.has(iso(d))) { streak++; d.setDate(d.getDate() - 1); }
   return streak;
+}
+
+/**
+ * Returns the display label for a category name.
+ * "Other" can be renamed via AppData.otherLabel.
+ * @param {string} name
+ * @returns {string}
+ */
+function catDisplayName(name) {
+  if (name === 'Other' && AppData.otherLabel) return AppData.otherLabel;
+  return name;
 }
 
 /** Built-in + custom spending categories. @returns {Array} */

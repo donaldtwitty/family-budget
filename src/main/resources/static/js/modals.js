@@ -615,6 +615,7 @@ function showAccountForm(id) {
     </div>
     <button class="btn btn--primary" data-action="save-account" data-edit-id="${editId}">💾 ${acc ? 'Update' : 'Add'} Account</button>
     ${acc ? `<button class="btn btn--subtle" data-action="show-reconcile" data-id="${esc(acc.id)}">⚖️ Reconcile Balance</button>` : ''}
+    ${acc ? `<button class="btn btn--outline-red" data-action="del-account" data-id="${esc(acc.id)}">🗑 Delete Account</button>` : ''}
   `);
 
   requestAnimationFrame(() => {
@@ -641,6 +642,48 @@ function saveAccount(editId) {
     AppData.accounts.push({ id: uid(), name, color, openingBalance });
   }
   saveAppData(); hideModal();
+}
+
+function deleteAccount(id) {
+  if (AppData.accounts.length <= 1) {
+    showModal('Cannot Delete', `
+      <div class="info-panel info-panel--yellow">You must keep at least one account.</div>
+      <button class="btn btn--primary" data-action="hide-modal">OK</button>
+    `);
+    return;
+  }
+  const txCount     = AppData.ledger.filter((e) => e.accountId === id).length;
+  const billCount   = AppData.bills.filter((b) => b.accountId === id).length;
+  const incomeCount = AppData.income.filter((i) => i.accountId === id).length;
+  if (txCount > 0 || billCount > 0 || incomeCount > 0) {
+    const parts = [];
+    if (txCount)     parts.push(`${txCount} transaction${txCount !== 1 ? 's' : ''}`);
+    if (billCount)   parts.push(`${billCount} bill${billCount !== 1 ? 's' : ''}`);
+    if (incomeCount) parts.push(`${incomeCount} income source${incomeCount !== 1 ? 's' : ''}`);
+    showModal('Cannot Delete Account', `
+      <div class="info-panel info-panel--yellow">
+        <strong>⚠ This account still has linked data:</strong><br>${parts.join(', ')}.
+        Move or delete those first.
+      </div>
+      <button class="btn btn--primary" data-action="hide-modal">Got it</button>
+    `);
+    return;
+  }
+  const acc = AppData.accounts.find((a) => a.id === id);
+  showModal('Delete Account', `
+    <div class="info-panel info-panel--yellow">
+      <strong>⚠ Delete "${esc(acc?.name || 'this account')}"?</strong><br>
+      This cannot be undone.
+    </div>
+    <button class="btn btn--outline-red" data-action="confirm-del-account" data-id="${esc(id)}">🗑 Yes, Delete</button>
+    <button class="btn btn--subtle" data-action="hide-modal">Cancel</button>
+  `);
+}
+
+function confirmDeleteAccount(id) {
+  AppData.accounts = AppData.accounts.filter((a) => a.id !== id);
+  saveAppData();
+  hideModal();
 }
 
 /* ── Sync Modal ──────────────────────────────────────────── */
@@ -871,7 +914,7 @@ function _buildCatGrid(selectedCat) {
   return cats.map((c) => `
     <button class="cat-picker-btn ${c.name === selectedCat ? 'cat-picker-btn--active' : ''}" data-action="pick-spend-cat" data-cat="${esc(c.name)}" aria-label="${esc(c.name)}">
       <span class="cat-picker-btn__emoji">${c.emoji}</span>
-      <span class="cat-picker-btn__name">${esc(c.name)}</span>
+      <span class="cat-picker-btn__name">${esc(catDisplayName(c.name))}</span>
       ${c.custom ? `<button class="cat-picker-btn__del" data-action="del-custom-cat" data-cat="${esc(c.name)}" aria-label="Remove">✕</button>` : ''}
     </button>`).join('') +
     `<button class="cat-picker-btn cat-picker-btn--add" data-action="add-custom-cat"><span class="cat-picker-btn__emoji">➕</span><span class="cat-picker-btn__name">Custom</span></button>`;
@@ -1072,11 +1115,14 @@ function exportLedgerCsv() {
 
 function showBudgetSettingsModal() {
   const cats = allSpendingCategories().map((c) => {
-    const safeId = `budget-${c.name.replace(/\s+/g, '-')}`;
+    const safeId  = `budget-${c.name.replace(/\s+/g, '-')}`;
+    const isOther = c.name === 'Other';
+    const label   = isOther
+      ? `<input class="form-input budget-cat-name" id="budget-other-label" type="text"
+               placeholder="Other" value="${esc(AppData.otherLabel || '')}" maxlength="24" autocomplete="off" />`
+      : `<label class="budget-cat-label" for="${esc(safeId)}"><span>${c.emoji}</span><span>${esc(catDisplayName(c.name))}</span></label>`;
     return `<div class="budget-cat-row">
-      <label class="budget-cat-label" for="${esc(safeId)}">
-        <span>${c.emoji}</span><span>${esc(c.name)}</span>
-      </label>
+      ${label}
       <input class="form-input budget-cat-input" type="number" placeholder="No limit"
              id="${esc(safeId)}" value="${AppData.budgets && AppData.budgets[c.name] ? AppData.budgets[c.name] : ''}" min="0" step="1" />
     </div>`;
@@ -1098,6 +1144,9 @@ function saveBudget() {
     if (amt > 0) budgets[c.name] = amt;
   });
   AppData.budgets = budgets;
+  // Save the custom label for "Other"
+  const otherLabelEl = document.getElementById('budget-other-label');
+  AppData.otherLabel = otherLabelEl ? otherLabelEl.value.trim() : '';
   saveAppData();
   hideModal();
 }
