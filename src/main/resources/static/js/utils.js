@@ -130,16 +130,6 @@ function spendEmoji(name) {
 }
 
 /**
- * Converts a bill category name to a CSS class.
- * @param {string} cat
- * @returns {string}
- */
-function catClass(cat) {
-  if (!cat) return 'cat-other';
-  return `cat-${cat.toLowerCase().replace(/\s+/g, '-')}`;
-}
-
-/**
  * Calculates estimated payoff info for a debt.
  * @param {{ balance: number, payment: number, rate: number }} debt
  * @param {Date} fromDate

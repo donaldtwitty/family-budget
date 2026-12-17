@@ -3,7 +3,7 @@
  * Caches all app shell files on install; serves from cache first.
  */
 
-const CACHE_NAME = 'family-budget-v19';
+const CACHE_NAME = 'family-budget-v22';
 
 const ASSETS = [
   './',
@@ -15,6 +15,8 @@ const ASSETS = [
   './js/utils.js',
   './js/state.js',
   './js/sync.js',
+  './js/schedule.js',
+  './js/ledger.js',
   './js/render.js',
   './js/modals.js',
   './js/receipt.js',

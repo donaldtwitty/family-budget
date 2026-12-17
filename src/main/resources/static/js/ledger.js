@@ -1,0 +1,458 @@
+/**
+ * ledger.js — The ledger (home), Scheduled and More screens, and their forms.
+ * The math lives in schedule.js.
+ */
+
+/* eslint-disable no-unused-vars */
+
+const LEDGER_PAGE = 60;
+let ledgerLimit   = LEDGER_PAGE;
+const ACCOUNTS_OPEN_KEY = 'family-budget-accounts-open';
+
+function _accountName(id) { return AppData.accounts.find((a) => a.id === id)?.name || ''; }
+
+/** "Fri, Dec 19", with the year when it isn't this one. */
+function dayLabel(iso) {
+  const d = parseISO(iso);
+  const opts = { weekday: 'short', month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString('en-US', opts);
+}
+
+/* ── Header ──────────────────────────────────────────────── */
+
+function updateHeader() {
+  const checking = checkingBalance(), savings = savingsBalance();
+  const { amount, until } = lowestAhead();
+  const figure = (label, value) => `
+    <div>
+      <p class="hdr-fig__label">${label}</p>
+      <p class="hdr-fig__value ${value < 0 ? 'hdr-fig__value--low' : ''}">${fmt(value)}</p>
+    </div>`;
+  const open  = localStorage.getItem(ACCOUNTS_OPEN_KEY) === '1';
+  const group = (type, title) => {
+    const list = AppData.accounts.filter((a) => accountType(a.id) === type);
+    return list.length ? `
+      <p class="acct-group">${title}</p>
+      ${list.map((a) => `
+        <button class="acct-row" data-action="edit-account" data-id="${esc(a.id)}">
+          <span>${esc(a.name)}</span><strong>${fmt(realBalance(a.id))}</strong>
+        </button>`).join('')}` : '';
+  };
+  document.getElementById('hdr-figures').innerHTML = `
+    <div class="hdr-figures">${figure('Checking Balance', checking)}${figure('Savings Balance', savings)}</div>
+    <div class="hdr-low">
+      <span>${until ? `Lowest before Paycheck <span class="hdr-low__date">${shortDate(parseISO(until.date))}</span>` : 'Lowest, next 30 days'}</span>
+      <strong class="${amount < 0 ? 'hdr-fig__value--low' : ''}">${fmt(amount)}</strong>
+    </div>
+    <button class="acct-toggle" data-action="toggle-accounts" aria-expanded="${open}" aria-controls="acct-panel">
+      <span>Accounts (${AppData.accounts.length})</span>${ICON_CHEVRON_RIGHT}
+    </button>
+    <div class="acct-panel" id="acct-panel"${open ? '' : ' hidden'}>
+      ${group('checking', 'Checking')}${group('savings', 'Savings')}
+      <button class="acct-row acct-row--add" data-action="add-account">+ Add account</button>
+    </div>`;
+}
+
+/** Opens or closes the account list in the header; remembered on this device. */
+function toggleAccounts() {
+  const open = localStorage.getItem(ACCOUNTS_OPEN_KEY) === '1';
+  localStorage.setItem(ACCOUNTS_OPEN_KEY, open ? '0' : '1');
+  updateHeader();
+}
+
+/* ── Ledger screen ───────────────────────────────────────── */
+
+function _money(amount, isIn) {
+  return `<span class="led-row__amt ${isIn ? 'led-row__amt--in' : ''}">${isIn ? '+' : '−'}${fmt(amount)}</span>`;
+}
+
+/** The running balance after an entry, labeled when it is the savings total. */
+function _balance(amount, type) {
+  return `<span class="led-row__bal ${amount < 0 ? 'led-row__bal--low' : ''}">${type === 'savings' ? 'Savings ' : ''}${fmt(amount)}</span>`;
+}
+
+/** Paid / Got it button for a scheduled item's next occurrence. */
+function _doneButton(kind, item) {
+  return `<button class="led-done" data-action="quick-record" data-kind="${kind}" data-id="${esc(item.id)}">${kind === 'income' ? 'Got it' : 'Paid'}</button>`;
+}
+
+function _entryRow({ entry: e, type, balance }) {
+  const from     = e.transferId && e.type === 'transfer-in' && AppData.ledger.find((x) => x.transferId === e.transferId && x.type === 'transfer-out');
+  // A transfer inside checking (or inside savings) is one row with no change to the total
+  const transfer = from && accountType(from.accountId) === type;
+  const sub      = transfer
+    ? `${_accountName(from.accountId)} to ${_accountName(e.accountId)}`
+    : [_accountName(e.accountId), catDisplayName(e.category), e.note].filter(Boolean).join(' · ');
+  return `
+    <button class="led-row" data-action="edit-entry" data-id="${esc(e.id)}">
+      <span class="led-row__main">
+        <span class="led-row__name">${esc(transfer ? 'Transfer' : e.name)}</span>
+        <span class="led-row__sub">${esc(sub)}</span>
+      </span>
+      <span class="led-row__nums">${transfer ? `<span class="led-row__amt">${fmt(e.amount)}</span>` : _money(e.amount, signedAmount(e) > 0)}${_balance(balance, type)}</span>
+    </button>`;
+}
+
+function _startCard() {
+  return `
+    <div class="card">
+      <p class="led-start__title">What's in the bank right now?</p>
+      <p class="led-start__text">Enter today's balance for ${esc(AppData.accounts[0].name)}. Everything you record adds to it or subtracts from it, and it never resets.</p>
+      <label class="form-label" for="f-start">Balance today ($)</label>
+      <input id="f-start" class="form-input" type="number" step="0.01" placeholder="0.00" inputmode="decimal" />
+      <button class="btn btn--primary mt-8" data-action="save-start">Start my ledger</button>
+    </div>`;
+}
+
+function renderLedger() {
+  const today  = todayISO();
+  const isNew  = !AppData.ledger.length && AppData.accounts.every((a) => !Number(a.openingBalance));
+  const rows   = ledgerRows();
+  let lastDate = '';
+  const past   = rows.slice(0, ledgerLimit).map((r) => {
+    const head = r.entry.date === lastDate ? ''
+      : `<p class="led-date">${r.entry.date === today ? 'Today' : dayLabel(r.entry.date)}</p>`;
+    lastDate = r.entry.date;
+    return head + _entryRow(r);
+  }).join('');
+
+  return `
+    ${isNew ? _startCard() : ''}
+    ${past ? `<div class="led-list">${past}</div>` : '<div class="empty-state">No entries yet. Tap + to add one.</div>'}
+    ${rows.length > ledgerLimit ? '<button class="led-more" data-action="older-entries">Show older entries</button>' : ''}`;
+}
+
+/* ── Scheduled screen ────────────────────────────────────── */
+
+function renderScheduled() {
+  const today   = todayISO();
+  const section = (kind, title, addLabel) => {
+    const items = scheduleList(kind)
+      .filter((i) => i.when || i.repeat !== 'once')
+      .sort((a, b) => (a.when?.date || '0').localeCompare(b.when?.date || '0'));
+    const row = (i) => {
+      const late = i.when && i.when.date < today;
+      const when = !i.when ? '<span class="led-late">Needs a date</span>'
+        : late ? `<span class="led-late">Late, was ${dayLabel(i.when.date)}</span>`
+        : i.when.date === today ? 'Today' : dayLabel(i.when.date);
+      return `
+        <div class="led-row">
+          <button class="led-row__main" data-action="open-upcoming" data-kind="${kind}" data-id="${esc(i.id)}">
+            <span class="led-row__name">${esc(i.name)}${i.auto ? ' <span class="auto-badge">AUTO</span>' : ''}</span>
+            <span class="led-row__sub">${when} · ${REPEATS[i.repeat]} · ${esc(_accountName(i.accountId))}</span>
+          </button>
+          <span class="led-row__nums">${_money(i.amount, kind === 'income')}</span>
+          ${i.when ? _doneButton(kind, i) : '<span class="led-done led-done--none"></span>'}
+        </div>`;
+    };
+    return `
+      <p class="section-heading mt-6">${title}</p>
+      ${items.length ? `<div class="led-list">${items.map(row).join('')}</div>` : '<div class="empty-state">None yet.</div>'}
+      <button class="btn btn--outline-green btn--icon mt-8" data-action="add-scheduled" data-kind="${kind}">${ICON_PLUS} ${addLabel}</button>`;
+  };
+  return '<p class="sched-hint">Tap Paid or Got it when it happens, and it goes into the ledger. Tap the name to change the date or amount.</p>'
+    + section('income', 'Money coming in', 'Add a paycheck') + section('bill', 'Bills', 'Add a bill');
+}
+
+/* ── More screen ─────────────────────────────────────────── */
+
+function renderMore() {
+  const group = (title, items) => `
+    <p class="section-heading mt-6">${title}</p>
+    <div class="led-list">${items.map(([label, attrs]) => `<button class="more-row" ${attrs}>${label}${ICON_CHEVRON_RIGHT}</button>`).join('')}</div>`;
+  return group('Plan', [
+    ['Savings goals', 'data-action="set-tab" data-tab="goals"'],
+    ['Debts', 'data-action="set-tab" data-tab="debts"'],
+    ['Spending limits', 'data-action="show-budget-settings"'],
+    ['This year so far', 'data-action="show-ytd-summary"'],
+  ]) + group('Bring in and take out', [
+    ['Import bank CSV', 'data-action="start-csv-import"'],
+    ['Export ledger', 'data-action="export-csv"'],
+  ]) + group('This app', [
+    ['Sync and access code', 'data-action="show-sync"'],
+    ['PIN lock', 'data-action="show-pin-settings"'],
+    ['Bill reminders', 'data-action="enable-notifications"'],
+    ['Receipt scanning', 'data-action="show-api-key-settings"'],
+    ['Install on your phone', 'data-action="show-install"'],
+  ]);
+}
+
+/* ── Starting balance ────────────────────────────────────── */
+
+function saveStartingBalance() {
+  const amount = parseFloat(val('f-start'));
+  if (Number.isNaN(amount)) { alert('Please enter the balance your bank shows.'); return; }
+  const first = AppData.accounts[0].id;
+  AppData.accounts = AppData.accounts.map((a) => a.id === first ? { ...a, openingBalance: amount } : a);
+  saveAppData();
+}
+
+/* ── Add an entry ────────────────────────────────────────── */
+
+function _repeatOptions(sel) {
+  return Object.entries(REPEATS).map(([k, label]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${label}</option>`).join('');
+}
+
+function _spendCatOptions(sel) {
+  return '<option value="">Choose…</option>' + allSpendingCategories().map((c) =>
+    `<option value="${esc(c.name)}"${c.name === sel ? ' selected' : ''}>${esc(catDisplayName(c.name))}</option>`).join('');
+}
+
+/** @param {'out'|'in'} dir @param {object} [draft] values to keep when switching direction */
+function showEntryForm(dir = 'out', draft = {}) {
+  const isOut = dir === 'out';
+  showModal('Add to ledger', `
+    <div class="seg" role="group" aria-label="Type of entry">
+      <button class="${isOut ? 'active' : ''}" aria-pressed="${isOut}" data-action="entry-dir" data-dir="out">Money out</button>
+      <button class="${isOut ? '' : 'active'}" aria-pressed="${!isOut}" data-action="entry-dir" data-dir="in">Money in</button>
+      <button aria-pressed="false" data-action="show-transfer">Transfer</button>
+    </div>
+    <div><label class="form-label" for="f-name">${isOut ? 'Paid to' : 'From'}</label><input id="f-name" class="form-input" type="text" value="${esc(draft.name || '')}" placeholder="${isOut ? 'e.g. H-E-B, Electric' : 'e.g. Paycheck'}" autocomplete="off" /></div>
+    <div class="form-grid-2">
+      <div><label class="form-label" for="f-amount">Amount ($)</label><input id="f-amount" class="form-input" type="number" value="${esc(draft.amount || '')}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-date">Date</label><input id="f-date" class="form-input" type="date" value="${esc(draft.date || todayISO())}" /></div>
+    </div>
+    ${isOut ? `<div><label class="form-label" for="f-category">Category</label><select id="f-category" class="form-input">${_spendCatOptions(draft.category)}</select></div>` : ''}
+    <div class="form-grid-2">
+      <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(draft.accountId || AppData.accounts[0].id)}</select></div>
+      <div><label class="form-label" for="f-repeat">Repeats</label><select id="f-repeat" class="form-input">${_repeatOptions(draft.repeat || 'once')}</select></div>
+    </div>
+    <div id="f-day2-wrap" hidden><label class="form-label" for="f-day2">Other day of the month (1–31)</label><input id="f-day2" class="form-input" type="number" min="1" max="31" value="${esc(draft.day2 || '')}" /></div>
+    <div><label class="form-label" for="f-note">Note <span class="form-hint-inline">(optional)</span></label><input id="f-note" class="form-input" type="text" value="${esc(draft.note || '')}" autocomplete="off" /></div>
+    <p class="sync-note">A future date goes on the Scheduled tab until you mark it ${isOut ? 'paid' : 'received'}.</p>
+    <button class="btn btn--primary" data-action="save-entry" data-dir="${dir}">Save</button>
+    ${isOut ? `
+      <button class="btn btn--subtle" data-action="start-receipt-scan">Scan a receipt instead</button>
+      <button class="btn btn--subtle" data-action="add-custom-cat">Add a category</button>` : ''}
+  `);
+  _watchRepeat();
+}
+
+/** Shows the second day box only for "twice a month". */
+function _watchRepeat() {
+  const sel = document.getElementById('f-repeat'), wrap = document.getElementById('f-day2-wrap');
+  const toggle = () => { wrap.hidden = sel.value !== 'semimonthly'; };
+  sel.addEventListener('change', toggle);
+  toggle();
+}
+
+function switchEntryDir(dir) {
+  showEntryForm(dir, {
+    name: val('f-name'), amount: val('f-amount'), date: val('f-date'), category: val('f-category'),
+    accountId: val('f-account'), repeat: val('f-repeat'), day2: val('f-day2'), note: val('f-note'),
+  });
+}
+
+/** Reads the repeat fields shared by both forms; null (after telling the user) if they don't make sense. */
+function _readSchedule() {
+  const repeat = val('f-repeat'), date = val('f-date'), day2 = Math.round(numVal('f-day2'));
+  if (!date && repeat !== 'varies') { alert('Please choose a date.'); return null; }
+  if (repeat === 'semimonthly' && (day2 < 1 || day2 > 31 || day2 === parseISO(date).getDate())) {
+    alert('Please enter the other day of the month it happens.'); return null;
+  }
+  const out = { repeat, when: date ? { due: date, date } : null };
+  if (date) out.day = parseISO(date).getDate();
+  if (repeat === 'semimonthly') out.day2 = day2;
+  return out;
+}
+
+function saveEntry(dir) {
+  const name = val('f-name'), amount = numVal('f-amount'), note = val('f-note');
+  const accountId = val('f-account'), category = val('f-category');
+  if (!name || amount <= 0) { alert('Please enter a name and an amount.'); return; }
+  if (dir === 'out' && !category) { alert('Please choose a category.'); return; }
+  const schedule = _readSchedule();
+  if (!schedule) return;
+  const date = schedule.when?.date;
+  const happened = date && date <= todayISO();
+
+  if (schedule.repeat === 'once' && happened) {
+    logTransaction(dir === 'out'
+      ? { type: 'expense', name, amount, date, category, accountId, note }
+      : { type: 'income', name, amount, date, category: 'Income', accountId, note });
+  } else {
+    const kind = dir === 'out' ? 'bill' : 'income';
+    const item = { id: uid(), name, amount, accountId, ...schedule };
+    if (dir === 'out') item.cat = category;
+    scheduleList(kind).push(item);
+    if (happened) recordScheduled(kind, item, { amount, date, note });
+    else saveAppData();
+  }
+  hideModal();
+}
+
+/* ── Coming-up item: record, move or skip ────────────────── */
+
+function openUpcoming(kind, id) {
+  const item = findScheduled(kind, id);
+  if (!item) return;
+  const isIn  = kind === 'income', today = todayISO();
+  const when  = item.when?.date;
+  const attrs = `data-kind="${kind}" data-id="${esc(id)}"`;
+  showModal(item.name, `
+    <p class="form-hint">${when ? `Expected ${dayLabel(when)}` : 'No date set'} · ${REPEATS[item.repeat]}</p>
+    <div class="form-grid-2">
+      <div><label class="form-label" for="f-amount">Actual amount ($)</label><input id="f-amount" class="form-input" type="number" value="${item.amount}" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-date">${isIn ? 'Date received' : 'Date paid'}</label><input id="f-date" class="form-input" type="date" max="${today}" value="${when && when < today ? when : today}" /></div>
+    </div>
+    <div><label class="form-label" for="f-note">Note <span class="form-hint-inline">(optional)</span></label><input id="f-note" class="form-input" type="text" autocomplete="off" /></div>
+    <button class="btn btn--primary" data-action="record-upcoming" ${attrs}>${isIn ? 'Money received' : 'Mark as paid'}</button>
+    <hr class="sync-divider" />
+    <div><label class="form-label" for="f-move">${when ? 'Different date this time?' : 'When do you expect it?'}</label><input id="f-move" class="form-input" type="date" value="${when || ''}" /></div>
+    <button class="btn btn--subtle" data-action="move-upcoming" ${attrs}>${when ? 'Move this one only' : 'Set date'}</button>
+    ${when ? `<button class="btn btn--subtle" data-action="skip-upcoming" ${attrs}>Skip this one</button>` : ''}
+    <button class="btn btn--subtle" data-action="edit-scheduled" ${attrs}>Edit amount or schedule</button>
+  `);
+}
+
+function recordUpcoming(kind, id) {
+  const item = findScheduled(kind, id);
+  const amount = numVal('f-amount'), date = val('f-date');
+  if (amount <= 0) { alert('Please enter a valid amount.'); return; }
+  if (!date || date > todayISO()) { alert('Use today or an earlier date. To change a future date, use the box below.'); return; }
+  const entryId = recordScheduled(kind, item, { amount, date, note: val('f-note') });
+  hideModal();
+  showUndoToast(entryId, `${kind === 'income' ? 'Received' : 'Paid'} ${item.name}`);
+}
+
+function quickRecord(kind, id) {
+  const item = findScheduled(kind, id);
+  if (!item) return;
+  const entryId = recordScheduled(kind, item, { amount: item.amount, date: todayISO() });
+  showUndoToast(entryId, `${kind === 'income' ? 'Received' : 'Paid'} ${item.name}`);
+}
+
+function moveUpcoming(kind, id) {
+  const date = val('f-move');
+  if (!date) { alert('Please choose a date.'); return; }
+  moveScheduled(kind, findScheduled(kind, id), date);
+  hideModal();
+}
+
+function skipUpcoming(kind, id) {
+  const item = findScheduled(kind, id);
+  if (!confirm(`Skip ${item.name} this time? Nothing will be recorded.`)) return;
+  skipScheduled(kind, item);
+  hideModal();
+}
+
+/* ── Scheduled item form ─────────────────────────────────── */
+
+function showScheduledForm(kind, id) {
+  const item  = id ? findScheduled(kind, id) : null;
+  const isIn  = kind === 'income';
+  const attrs = `data-kind="${kind}" data-id="${esc(item?.id || '')}"`;
+  const debts = AppData.debts.map((d) => `<option value="${esc(d.id)}"${item?.debtId === d.id ? ' selected' : ''}>${esc(d.name)} (${fmt(d.balance)})</option>`).join('');
+  const cats  = allBillCategories();
+  if (item?.cat && !cats.includes(item.cat)) cats.unshift(item.cat);
+  showModal(`${item ? 'Edit' : 'Add'} ${isIn ? 'paycheck' : 'bill'}`, `
+    <div><label class="form-label" for="f-name">Name</label><input id="f-name" class="form-input" type="text" value="${esc(item?.name || '')}" placeholder="${isIn ? 'e.g. Paycheck' : 'e.g. Electric'}" autocomplete="off" /></div>
+    <div class="form-grid-2">
+      <div><label class="form-label" for="f-amount">Usual amount ($)</label><input id="f-amount" class="form-input" type="number" value="${item?.amount || ''}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-repeat">Repeats</label><select id="f-repeat" class="form-input">${_repeatOptions(item?.repeat || (isIn ? 'biweekly' : 'monthly'))}</select></div>
+    </div>
+    <div><label class="form-label" for="f-date">Next date</label><input id="f-date" class="form-input" type="date" value="${item ? item.when?.date || '' : todayISO()}" /></div>
+    <div id="f-day2-wrap" hidden><label class="form-label" for="f-day2">Other day of the month (1–31)</label><input id="f-day2" class="form-input" type="number" min="1" max="31" value="${item?.day2 || ''}" /></div>
+    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(item?.accountId || AppData.accounts[0].id)}</select></div>
+    ${isIn ? '' : `
+      <div><label class="form-label" for="f-cat">Category</label><select id="f-cat" class="form-input">${cats.map((c) => `<option value="${esc(c)}"${c === item?.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      ${debts ? `<div><label class="form-label" for="f-debt">Pays down a debt</label><select id="f-debt" class="form-input"><option value="">No</option>${debts}</select></div>` : ''}
+      <label class="form-checkbox"><input id="f-auto" type="checkbox" ${item?.auto ? 'checked' : ''} /> Paid automatically by the bank</label>`}
+    <button class="btn btn--primary" data-action="save-scheduled" ${attrs}>Save</button>
+    ${item && !isIn ? `<button class="btn btn--subtle" data-action="show-bill-history" data-id="${esc(item.id)}">Payment history</button>` : ''}
+    ${item ? `<button class="btn btn--outline-red" data-action="del-scheduled" ${attrs}>Delete</button>` : ''}
+  `);
+  _watchRepeat();
+}
+
+function saveScheduled(kind, id) {
+  const item = id ? findScheduled(kind, id) : null;
+  const name = val('f-name'), amount = numVal('f-amount');
+  if (!name || amount <= 0) { alert('Please enter a name and an amount.'); return; }
+  const schedule = _readSchedule();
+  if (!schedule) return;
+  // Leaving the date and repeat alone must not disturb the pattern behind a moved date
+  if (item && item.repeat === schedule.repeat && item.when?.date === schedule.when?.date) {
+    delete schedule.when;
+    delete schedule.day;
+  }
+  const fields = { name, amount, accountId: val('f-account'), ...schedule };
+  if (kind === 'bill') Object.assign(fields, { cat: val('f-cat'), debtId: val('f-debt') || null, auto: checkVal('f-auto') });
+  if (item) _updateScheduled(kind, id, fields);
+  else scheduleList(kind).push({ id: uid(), ...fields });
+  saveAppData();
+  hideModal();
+}
+
+function deleteScheduled(kind, id) {
+  if (!confirm('Delete this? Entries already in your ledger stay there.')) return;
+  const key = kind === 'income' ? 'income' : 'bills';
+  AppData[key] = AppData[key].filter((i) => i.id !== id);
+  saveAppData();
+  hideModal();
+}
+
+/* ── Edit a recorded entry ───────────────────────────────── */
+
+function showEditEntry(id) {
+  const e = AppData.ledger.find((x) => x.id === id);
+  if (!e) return;
+  const del = `<button class="btn btn--outline-red" data-action="del-entry" data-id="${esc(id)}">Delete</button>`;
+  if (e.transferId) {
+    showModal('Transfer', `<p class="form-hint">${fmt(e.amount)} on ${dayLabel(e.date)}. To change it, delete it and add it again.</p>${del}`);
+    return;
+  }
+  showModal('Edit entry', `
+    <div><label class="form-label" for="f-name">Name</label><input id="f-name" class="form-input" type="text" value="${esc(e.name)}" autocomplete="off" /></div>
+    <div class="form-grid-2">
+      <div><label class="form-label" for="f-amount">Amount ($)</label><input id="f-amount" class="form-input" type="number" value="${e.amount}" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-date">Date</label><input id="f-date" class="form-input" type="date" max="${todayISO()}" value="${esc(e.date)}" /></div>
+    </div>
+    ${e.type === 'expense' ? `<div><label class="form-label" for="f-category">Category</label><select id="f-category" class="form-input">${_spendCatOptions(e.category)}</select></div>` : ''}
+    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(e.accountId)}</select></div>
+    <div><label class="form-label" for="f-note">Note</label><input id="f-note" class="form-input" type="text" value="${esc(e.note || '')}" autocomplete="off" /></div>
+    <button class="btn btn--primary" data-action="save-entry-edit" data-id="${esc(id)}">Save</button>
+    ${del}
+  `);
+}
+
+function saveEntryEdit(id) {
+  const e = AppData.ledger.find((x) => x.id === id);
+  const name = val('f-name'), amount = numVal('f-amount'), date = val('f-date');
+  if (!name || amount <= 0) { alert('Please enter a name and an amount.'); return; }
+  if (!date || date > todayISO()) { alert('Entries in the ledger need a date of today or earlier.'); return; }
+  editTransaction(id, { name, amount, date, accountId: val('f-account'), note: val('f-note'), category: val('f-category') || e.category });
+  hideModal();
+}
+
+/* ── Accounts ────────────────────────────────────────────── */
+
+function showAccountForm(id) {
+  const acc   = id ? AppData.accounts.find((a) => a.id === id) : null;
+  const color = acc?.color || ACCOUNT_COLORS[AppData.accounts.length % ACCOUNT_COLORS.length];
+  showModal(acc ? acc.name : 'Add account', `
+    ${acc ? `
+      <p class="form-hint">The ledger says <strong>${fmt(realBalance(id))}</strong>.</p>
+      <div><label class="form-label" for="f-actual-bal">What does the bank say? ($)</label><input id="f-actual-bal" class="form-input" type="number" step="0.01" placeholder="${realBalance(id).toFixed(2)}" inputmode="decimal" /></div>
+      <button class="btn btn--primary" data-action="match-bank" data-id="${esc(id)}">Match the bank</button>
+      <p class="sync-note">Adds one line to the ledger for the difference.</p>
+      <hr class="sync-divider" />` : ''}
+    <div><label class="form-label" for="f-name">Account name</label><input id="f-name" class="form-input" type="text" value="${esc(acc?.name || '')}" placeholder="e.g. Savings" autocomplete="off" /></div>
+    <div><label class="form-label" for="f-acc-type">Kind of account</label><select id="f-acc-type" class="form-input">
+      <option value="checking"${acc?.type !== 'savings' ? ' selected' : ''}>Checking (counts in Checking Balance)</option>
+      <option value="savings"${acc?.type === 'savings' ? ' selected' : ''}>Savings (counts in Savings Balance)</option>
+    </select></div>
+    <div><label class="form-label" for="f-opening">${acc ? 'Starting balance, before the first entry ($)' : 'Balance today ($)'}</label><input id="f-opening" class="form-input" type="number" step="0.01" value="${acc ? acc.openingBalance : ''}" placeholder="0.00" inputmode="decimal" /></div>
+    <input type="hidden" id="f-color" value="${esc(color)}" />
+    <button class="btn ${acc ? 'btn--subtle' : 'btn--primary'}" data-action="save-account" data-edit-id="${esc(id || '')}">${acc ? 'Save account details' : 'Add account'}</button>
+    ${acc ? `<button class="btn btn--outline-red" data-action="del-account" data-id="${esc(id)}">Delete account</button>` : ''}
+  `);
+}
+
+function saveBankMatch(id) {
+  const actual = parseFloat(val('f-actual-bal'));
+  if (Number.isNaN(actual)) { alert('Please enter the balance your bank shows.'); return; }
+  if (!matchBankBalance(id, actual)) alert('Already matches. Nothing to add.');
+  hideModal();
+}

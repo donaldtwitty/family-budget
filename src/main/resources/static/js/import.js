@@ -294,7 +294,8 @@ function confirmCsvImport() {
   const { transactions, accountId } = _importState;
   let count = 0;
 
-  transactions.forEach((t, i) => {
+  // Oldest first, so repeating items are matched in order
+  transactions.map((t, i) => [t, i]).sort((a, b) => a[0].date.localeCompare(b[0].date)).forEach(([t, i]) => {
     const cb = document.querySelector(`.import-cb[data-idx="${i}"]`);
     if (!cb?.checked) return;
 
@@ -306,17 +307,20 @@ function confirmCsvImport() {
     const matchedBill   = bKey ? AppData.bills.find((b)  => b.name.toLowerCase().trim() === bKey)  : null;
     const matchedIncome = iKey ? AppData.income.find((i) => i.name.toLowerCase().trim() === iKey) : null;
 
-    logTransaction({
-      type:       matchedBill ? 'bill' : t.type,
-      name:       desc ? (desc.value.trim() || t.description) : t.description,
-      amount:     t.amount,
-      date:       t.date,
-      category:   cat ? cat.value : t.category,
-      accountId,
-      billId:     matchedBill?.id   || null,
-      incomeId:   matchedIncome?.id || null,
-      note:       'imported',
-    });
+    const name     = desc ? (desc.value.trim() || t.description) : t.description;
+    const category = cat ? cat.value : t.category;
+    const item     = matchedBill || matchedIncome;
+    if (item?.when && Math.abs(daysBetween(t.date, item.when.date)) <= 10) {
+      // This is the one we were expecting: record it and move on to the next
+      recordScheduled(matchedBill ? 'bill' : 'income', item, {
+        name, amount: t.amount, date: t.date, accountId, note: 'imported', category: matchedBill ? category : undefined,
+      });
+    } else {
+      logTransaction({
+        type: matchedBill ? 'bill' : t.type, name, amount: t.amount, date: t.date, category, accountId,
+        billId: matchedBill?.id || null, incomeId: matchedIncome?.id || null, note: 'imported',
+      });
+    }
     count++;
   });
 

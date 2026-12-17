@@ -6,11 +6,9 @@
 /* eslint-disable no-unused-vars */
 
 /* ── UI State ─────────────────────────────────────────────── */
-const VALID_TABS = ['home', 'bills', 'spend', 'goals', 'debts'];
+const VALID_TABS = ['home', 'scheduled', 'spend', 'more', 'goals', 'debts'];
 let currentTab   = VALID_TABS.includes(sessionStorage.getItem('active-tab'))
                      ? sessionStorage.getItem('active-tab') : 'home';
-let showIncome   = false;
-let activeFilter = 'All';
 let spendFilter  = 'All';
 let viewMonth    = null;  // null = current month; "YYYY-MM" for historical
 let ledgerSearch = '';
@@ -38,7 +36,7 @@ function _shiftMonth(delta) {
 function _updateBillsBadge() {
   const badge = document.getElementById('bills-badge');
   if (!badge) return;
-  const count = billsDueSoonCount();
+  const count = billsDueSoon().length;
   badge.textContent = count > 0 ? count : '';
   badge.style.display = count > 0 ? '' : 'none';
 }
@@ -49,8 +47,9 @@ function render() {
   _updateBillsBadge();
   const content = document.getElementById('content');
   switch (currentTab) {
-    case 'home':   content.innerHTML = renderHome(showIncome);                           break;
-    case 'bills':  content.innerHTML = renderBills(showIncome, activeFilter);            break;
+    case 'home':      content.innerHTML = renderLedger();    break;
+    case 'scheduled': content.innerHTML = renderScheduled(); break;
+    case 'more':      content.innerHTML = renderMore();      break;
     case 'spend':  content.innerHTML = renderSpend(spendFilter, _viewKey(), ledgerSearch); break;
     case 'goals':  content.innerHTML = renderGoals();                                    break;
     case 'debts':  content.innerHTML = renderDebts();                                    break;
@@ -75,6 +74,9 @@ function _applyAccountColors() {
   });
 }
 
+/** Goals and Debts live inside More. */
+function _navTab(tab) { return tab === 'goals' || tab === 'debts' ? 'more' : tab; }
+
 /* ── Tab Switching ───────────────────────────────────────── */
 
 /**
@@ -83,13 +85,12 @@ function _applyAccountColors() {
 function setTab(tab) {
   currentTab   = tab;
   sessionStorage.setItem('active-tab', tab);
-  showIncome   = false;
-  activeFilter = 'All';
+  ledgerLimit  = LEDGER_PAGE;
   spendFilter  = 'All';
   ledgerSearch = '';
 
   document.querySelectorAll('.nav-tab').forEach((btn) => {
-    const active = btn.dataset.tab === tab;
+    const active = btn.dataset.tab === _navTab(tab);
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-current', active ? 'page' : 'false');
   });
@@ -110,83 +111,39 @@ document.addEventListener('click', (event) => {
   const tab      = target.dataset.tab      || null;
   const filter   = target.dataset.filter   || null;
   const cat      = target.dataset.cat      || null;
-  const billId   = target.dataset.billId   || null;
-  const incomeId = target.dataset.incomeId || null;
+  const kind     = target.dataset.kind     || null;
 
   switch (action) {
 
     // ── Navigation ─────────────────────────────────────────
     case 'set-tab': setTab(tab); break;
 
-    // ── Home ───────────────────────────────────────────────
-    case 'show-log-income':
-      showIncome = !showIncome;
-      render();
-      break;
-    case 'log-income-source':
-      showLogIncomeConfirm(id);
-      break;
-    case 'log-income-manual':
-      showLogIncomeManual();
-      break;
-    case 'save-income-entry':
-      saveIncomeEntry(target.dataset.incomeId);
-      render();
-      break;
-    case 'save-income-manual':
-      saveIncomeManual();
-      render();
-      break;
-    case 'show-register':
-      showRegisterModal();
-      break;
+    // ── Ledger ─────────────────────────────────────────────
+    case 'save-start':       saveStartingBalance(); render(); break;
+    case 'add-entry':        showEntryForm(); break;
+    case 'entry-dir':        switchEntryDir(target.dataset.dir); break;
+    case 'save-entry':       saveEntry(target.dataset.dir); render(); break;
+    case 'edit-entry':       showEditEntry(id); break;
+    case 'save-entry-edit':  saveEntryEdit(id); render(); break;
+    case 'del-entry':        deleteTransaction(id); hideModal(); render(); break;
+    case 'older-entries':    ledgerLimit += LEDGER_PAGE; render(); break;
+    case 'toggle-accounts':  toggleAccounts(); break;
+    case 'match-bank':       saveBankMatch(id); render(); break;
 
-    // ── Bills ──────────────────────────────────────────────
-    case 'pay-bill':
-      showPayBillModal(id);
-      break;
-    case 'save-bill-payment':
-      saveBillPayment(target.dataset.billId);
-      render();
-      break;
-    case 'undo-bill-payment':
-      undoBillPayment();
-      render();
-      break;
-    case 'add-bill':
-      showBillForm(null);
-      break;
-    case 'edit-bill':
-      showBillForm(id);
-      break;
-    case 'del-bill':
-      deleteBill(id);
-      render();
-      break;
-    case 'save-bill':
-      saveBill(editId);
-      render();
-      break;
-
-    // ── Income Templates ───────────────────────────────────
-    case 'add-income':
-      showIncomeForm(null);
-      break;
-    case 'edit-income':
-      showIncomeForm(id);
-      break;
-    case 'del-income':
-      deleteIncome(id);
-      render();
-      break;
-    case 'save-income-template':
-      saveIncomeTemplate(editId);
-      render();
-      break;
+    // ── Scheduled items ────────────────────────────────────
+    case 'open-upcoming':    openUpcoming(kind, id); break;
+    case 'quick-record':     quickRecord(kind, id); render(); break;
+    case 'record-upcoming':  recordUpcoming(kind, id); render(); break;
+    case 'move-upcoming':    moveUpcoming(kind, id); render(); break;
+    case 'skip-upcoming':    skipUpcoming(kind, id); render(); break;
+    case 'add-scheduled':    showScheduledForm(kind, null); break;
+    case 'edit-scheduled':   showScheduledForm(kind, id); break;
+    case 'save-scheduled':   saveScheduled(kind, id); render(); break;
+    case 'del-scheduled':    deleteScheduled(kind, id); render(); break;
 
     // ── Spending ───────────────────────────────────────────
     case 'add-expense':
-      showExpenseForm();
+      showEntryForm();
       break;
     case 'pick-spend-cat':
       pickSpendCategory(cat);
@@ -195,17 +152,7 @@ document.addEventListener('click', (event) => {
       showAddCustomCatForm();
       break;
     case 'save-custom-cat':
-      saveCustomCategory(target.dataset.prevCat);
-      break;
-    case 'del-custom-cat':
-      event.stopPropagation();
-      deleteCustomCategory(cat);
-      break;
-    case 'add-custom-bill-cat':
-      showAddCustomBillCatForm();
-      break;
-    case 'save-custom-bill-cat':
-      saveCustomBillCategory(target.dataset.prevCat);
+      saveCustomCategory();
       break;
     case 'save-expense':
       saveExpense();
@@ -285,15 +232,7 @@ document.addEventListener('click', (event) => {
       render();
       break;
 
-    // ── Filters ────────────────────────────────────────────
-    case 'toggle-inc':
-      showIncome = !showIncome;
-      render();
-      break;
-    case 'set-filter':
-      activeFilter = filter;
-      render();
-      break;
+    // ── Modal ──────────────────────────────────────────────
     case 'hide-modal':
       hideModal();
       break;
@@ -329,17 +268,6 @@ document.addEventListener('click', (event) => {
     case 'prev-month': _shiftMonth(-1); break;
     case 'next-month': _shiftMonth(1);  break;
 
-    // ── Quick pay / undo ───────────────────────────────────
-    case 'quick-pay-bill':
-      event.stopPropagation();
-      quickPayBill(id);
-      render();
-      break;
-    case 'undo-transaction':
-      deleteTransaction(id);
-      render();
-      break;
-
     // ── Transfers ──────────────────────────────────────────
     case 'show-transfer':
       showTransferModal();
@@ -349,32 +277,12 @@ document.addEventListener('click', (event) => {
       render();
       break;
 
-    // ── Account breakdown ──────────────────────────────────
-    case 'show-account-breakdown':
-      showAccountBreakdownModal(id);
-      break;
-
     // ── Dark mode ──────────────────────────────────────────
     case 'toggle-dark-mode':
       _toggleDarkMode();
       break;
 
-    // ── Color picker ───────────────────────────────────────
-    case 'pick-color': {
-      const col = target.dataset.color;
-      document.querySelectorAll('.color-swatch').forEach((s) => s.classList.remove('color-swatch--active'));
-      target.classList.add('color-swatch--active');
-      const inp = document.getElementById('f-color');
-      const wheel = document.getElementById('f-color-picker');
-      if (inp)   inp.value   = col;
-      if (wheel) wheel.value = col;
-      break;
-    }
-
     // ── Bill history ───────────────────────────────────────
-    case 'view-bill-history':
-      showBillHistoryModal(id);
-      break;
     case 'show-bill-history':
       showBillHistoryModal(id);
       break;
@@ -390,14 +298,6 @@ document.addEventListener('click', (event) => {
     case 'save-budget':
       saveBudget();
       render();
-      break;
-
-    // ── Reconciliation ────────────────────────────────────
-    case 'show-reconcile':
-      showReconcileModal(id);
-      break;
-    case 'save-reconcile':
-      saveReconcile(id);
       break;
 
     // ── Notifications ─────────────────────────────────────
@@ -519,9 +419,6 @@ document.addEventListener('touchend', (e) => {
   if (dx < 0) {
     const row = e.target.closest('.ledger-row');
     if (row) { const btn = row.querySelector('[data-action="del-transaction"]'); if (btn) { deleteTransaction(btn.dataset.id); render(); } }
-  } else {
-    const row = e.target.closest('.bill-row--pending, .bill-row--overdue');
-    if (row && row.dataset.id) { quickPayBill(row.dataset.id); render(); }
   }
 }, { passive: true });
 
@@ -531,7 +428,7 @@ document.addEventListener('touchend', (e) => {
   loadAppData();
   // Sync nav highlight with the restored tab before first render
   document.querySelectorAll('.nav-tab').forEach((btn) => {
-    const active = btn.dataset.tab === currentTab;
+    const active = btn.dataset.tab === _navTab(currentTab);
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-current', active ? 'page' : 'false');
   });

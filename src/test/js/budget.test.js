@@ -10,7 +10,7 @@ const vm     = require('node:vm');
 const { randomUUID } = require('node:crypto');
 
 const JS = path.join(__dirname, '../../main/resources/static/js');
-const source = ['data', 'utils', 'state', 'sync'].map((f) => fs.readFileSync(path.join(JS, `${f}.js`), 'utf8')).join('\n');
+const source = ['data', 'utils', 'state', 'sync', 'schedule'].map((f) => fs.readFileSync(path.join(JS, `${f}.js`), 'utf8')).join('\n');
 
 /** A stand-in for BudgetController: refuses saves from anyone who is out of date. */
 class Server {
@@ -39,98 +39,205 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = {} 
     showApiTokenModal() {}, fetch: (u, o) => server.fetch(u, o),
   });
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
-    loadAppData, syncNow, saveAppData, logTransaction, recordBillPayment, undoTransaction, getBillStatus,
-    safeToSpend, realBalance, getRunningBalances, billsDueSoonCount, unpaidDues }`, ctx);
+    loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
+    moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
+    matchBankBalance, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
   return Object.assign(ctx.app, { clock, store, server });
 }
 
-const CAR = { id: 'car', name: 'Car', amount: 400, day: 19, cat: 'Debt', accountId: 'a' };
+const on  = (date) => ({ due: date, date });
+const CAR = { id: 'car', name: 'Car', amount: 400, repeat: 'monthly', day: 19, when: on('2026-12-19'), cat: 'Debt', accountId: 'a' };
+const PAY = { id: 'pay', name: 'Pay', amount: 900, repeat: 'biweekly', day: 24, when: on('2026-12-24'), accountId: 'a' };
 const budget = (over = {}) => ({
   accounts: [{ id: 'a', name: 'A', openingBalance: 1000 }, { id: 'b', name: 'B', openingBalance: 0 }],
   bills: [CAR], income: [], goals: [], debts: [], ledger: [], ...over,
 });
-const paid = (date, bill = CAR) => ({ id: `p${date}`, type: 'bill', billId: bill.id, amount: bill.amount, accountId: 'a', date });
 function at(now, over) { const p = phone({ now: `${now}T12:00:00` }); p.data = budget(over); return p; }
 
-/* ── Bills ───────────────────────────────────────────────── */
+const pay = (p, kind, item, date, amount = item.amount) =>
+  p.recordScheduled(kind, p.data[kind === 'income' ? 'income' : 'bills'].find((i) => i.id === item.id), { amount, date });
+const plain = (x) => JSON.parse(JSON.stringify(x));
 
-test('last month\'s payment does not cover this month', () => {
-  const p = at('2026-12-17', { ledger: [paid('2026-11-19')] });
-  assert.equal(p.getBillStatus(CAR), 'pending');
-  assert.equal(p.billsDueSoonCount(), 1);
-  assert.equal(p.safeToSpend('a'), 200);
+/* ── Running balance ─────────────────────────────────────── */
+
+test('the balance carries over from month to month and never resets', () => {
+  const p = at('2026-12-17');
+  p.logTransaction({ type: 'expense', name: 'Oct', amount: 100, date: '2026-10-05', accountId: 'a' });
+  p.logTransaction({ type: 'income', name: 'Nov', amount: 300, date: '2026-11-05', accountId: 'b' });
+  p.logTransaction({ type: 'expense', name: 'Dec', amount: 50, date: '2026-12-05', accountId: 'a' });
+  assert.deepEqual(plain(p.ledgerRows().map((r) => [r.entry.name, r.balance])), [['Dec', 1150], ['Nov', 1200], ['Oct', 900]]);
+  p.clock.now = '2027-01-02T12:00:00';
+  assert.equal(p.checkingBalance(), 1150);
 });
 
-test('paying early covers the upcoming due date', () => {
-  const p = at('2026-12-17', { ledger: [paid('2026-11-19')] });
-  p.recordBillPayment(CAR, { amount: 400, date: '2026-12-17' });
-  p.clock.now = '2026-12-19T12:00:00';
-  assert.equal(p.getBillStatus(CAR), 'paid');
-  assert.equal(p.safeToSpend('a'), 200); // deducted once, not twice
-});
-
-test('older payments with no recorded month still count when paid early', () => {
-  assert.equal(at('2026-12-19', { ledger: [paid('2026-11-19'), paid('2026-12-17')] }).getBillStatus(CAR), 'paid');
-  assert.equal(at('2026-12-19', { ledger: [paid('2026-11-19'), paid('2026-12-02')] }).getBillStatus(CAR), 'paid');
-});
-
-test('two part payments do not cover the next month', () => {
-  assert.equal(at('2026-12-17', { ledger: [paid('2026-11-19'), paid('2026-11-21')] }).getBillStatus(CAR), 'pending');
-});
-
-test('a bill is due on its day and overdue the day after', () => {
-  assert.equal(at('2026-12-19').getBillStatus(CAR), 'pending');
-  assert.equal(at('2026-12-20').getBillStatus(CAR), 'overdue');
-});
-
-test('a missed month stays overdue into the next month, then clears', () => {
-  const p = at('2026-12-03', { ledger: [paid('2026-10-19')] });
-  assert.equal(p.getBillStatus(CAR), 'overdue');
-  p.recordBillPayment(CAR, { amount: 400, date: '2026-12-03' });
-  assert.equal(p.getBillStatus(CAR), 'pending'); // December is still owed
-});
-
-test('next month\'s bill appears across the month and year boundary', () => {
-  const rent = { ...CAR, id: 'rent', day: 1 };
-  const p = at('2026-12-30', { bills: [rent], ledger: [paid('2026-12-01', rent)] });
-  assert.equal(p.unpaidDues(rent)[0].period, '2027-01');
-  assert.equal(p.billsDueSoonCount(), 1);
-});
-
-test('a bill due on the 31st falls on the last day of short months', () => {
-  const bill = { ...CAR, day: 31 };
-  const due = at('2027-02-10', { bills: [bill] }).unpaidDues(bill)[0].date;
-  assert.equal(`${due.getMonth() + 1}/${due.getDate()}`, '2/28');
-});
-
-test('a pending bill is held back only once its paycheck arrives', () => {
-  const income = [{ id: 'pay', name: 'Pay', amount: 900, day: 15, accountId: 'a' }];
-  const p = at('2026-12-16', { income });
-  assert.equal(p.safeToSpend('a'), 1000);
-  p.logTransaction({ type: 'income', name: 'Pay', amount: 900, date: '2026-12-15', accountId: 'a', incomeId: 'pay' });
-  assert.equal(p.safeToSpend('a'), 1500);
-});
-
-/* ── Register, debts, goals ──────────────────────────────── */
-
-test('the register matches the account balances', () => {
-  const p = at('2026-12-17', { ledger: [
-    { id: '1', name: 'x', type: 'transfer-out', amount: 100, accountId: 'a', date: '2026-12-10' },
-    { id: '2', name: 'x', type: 'transfer-in', amount: 100, accountId: 'b', date: '2026-12-10' }] });
-  assert.deepEqual({ ...p.getRunningBalances()[0].runningBalance }, { a: 900, b: 100 });
-  assert.equal(p.realBalance('a'), 900);
+test('a transfer shows once, leaves the household balance alone, and deletes as one', () => {
+  const p = at('2026-12-17');
+  const id = p.logTransaction({ transferId: 't', type: 'transfer-out', name: 'To B', amount: 100, accountId: 'a', date: '2026-12-10' });
+  p.logTransaction({ transferId: 't', type: 'transfer-in', name: 'From A', amount: 100, accountId: 'b', date: '2026-12-10' });
+  assert.deepEqual(plain(p.ledgerRows().map((r) => r.balance)), [1000]);
   assert.equal(p.realBalance('b'), 100);
+  assert.equal(p.outgoingTotal(), 0);
+  p.undoTransaction(id);
+  assert.equal(p.data.ledger.length, 0);
 });
+
+test('matching the bank adds one line for the difference, and is not income or spending', () => {
+  const p = at('2026-12-17');
+  p.matchBankBalance('a', 950.25);
+  assert.equal(p.realBalance('a'), 950.25);
+  assert.equal(p.matchBankBalance('a', 950.25), false);
+  p.matchBankBalance('a', -20);
+  assert.equal(p.realBalance('a'), -20);
+  assert.equal(p.data.ledger.length, 2);
+  assert.equal(p.incomeTotal(), 0);
+  assert.equal(p.outgoingTotal(), 0);
+});
+
+/* ── Checking and savings ────────────────────────────────── */
+
+const SAVINGS = { id: 's', name: 'Rainy day', type: 'savings', openingBalance: 3000 };
+
+test('savings stays out of the checking balance and the lowest point', () => {
+  const p = at('2026-12-17', { accounts: [...budget().accounts, SAVINGS], income: [PAY],
+    bills: [CAR, { ...CAR, id: 'ins', amount: 900, accountId: 's' }] });
+  assert.equal(p.checkingBalance(), 1000);
+  assert.equal(p.savingsBalance(), 3000);
+  assert.equal(p.lowestAhead().amount, 600); // the savings bill isn't counted
+});
+
+test('moving money to savings shows on both sides, each with its own balance', () => {
+  const p = at('2026-12-17', { accounts: [...budget().accounts, SAVINGS] });
+  p.logTransaction({ transferId: 't', type: 'transfer-out', name: 'To savings', amount: 200, accountId: 'a', date: '2026-12-10' });
+  p.logTransaction({ transferId: 't', type: 'transfer-in', name: 'From checking', amount: 200, accountId: 's', date: '2026-12-10' });
+  assert.deepEqual(plain(p.ledgerRows().map((r) => [r.entry.name, r.type, r.balance])),
+    [['From checking', 'savings', 3200], ['To savings', 'checking', 800]]);
+});
+
+test('accounts from the older version are sorted into checking and savings by name', () => {
+  const p = at('2026-12-17', { accounts: [{ id: 'x', name: 'Chase Checking' }, { id: 'y', name: 'Joint Savings' }] });
+  assert.deepEqual(plain(p.data.accounts.map((a) => a.type)), ['checking', 'savings']);
+});
+
+/* ── Dates that move ─────────────────────────────────────── */
+
+test('each repeat finds its next date', () => {
+  const p = at('2026-12-17');
+  const next = (item, from) => p.nextWhen(item, on(from))?.due ?? null;
+  assert.equal(next({ repeat: 'weekly' }, '2026-12-28'), '2027-01-04');
+  assert.equal(next({ repeat: 'biweekly' }, '2026-12-24'), '2027-01-07');
+  assert.equal(next({ repeat: 'semimonthly', day: 1, day2: 15 }, '2026-12-01'), '2026-12-15');
+  assert.equal(next({ repeat: 'semimonthly', day: 1, day2: 15 }, '2026-12-15'), '2027-01-01');
+  assert.equal(next({ repeat: 'semimonthly', day: 15, day2: 31 }, '2027-02-15'), '2027-02-28');
+  assert.equal(next({ repeat: 'monthly', day: 31 }, '2027-01-31'), '2027-02-28');
+  assert.equal(next({ repeat: 'monthly', day: 31 }, '2027-02-28'), '2027-03-31');
+  assert.equal(next({ repeat: 'quarterly', day: 30 }, '2026-11-30'), '2027-02-28');
+  assert.equal(next({ repeat: 'yearly', day: 29 }, '2028-02-29'), '2029-02-28');
+  assert.equal(next({ repeat: 'varies' }, '2026-12-24'), null);
+  assert.equal(next({ repeat: 'once' }, '2026-12-24'), null);
+});
+
+test('moving one payday does not move the ones after it', () => {
+  const p = at('2026-12-17', { income: [PAY] });
+  p.moveScheduled('income', p.data.income[0], '2026-12-23');
+  assert.deepEqual(plain(p.upcomingRows('2027-01-10').filter((r) => r.kind === 'income').map((r) => r.date)), ['2026-12-23', '2027-01-07']);
+});
+
+test('paying on another day for another amount keeps the schedule', () => {
+  const p = at('2026-12-17');
+  pay(p, 'bill', CAR, '2026-12-12', 415);
+  assert.equal(p.checkingBalance(), 585);
+  assert.deepEqual(plain(p.data.bills[0].when), on('2027-01-19'));
+});
+
+test('skipping records nothing', () => {
+  const p = at('2026-12-17');
+  p.skipScheduled('bill', p.data.bills[0]);
+  assert.equal(p.data.ledger.length, 0);
+  assert.equal(p.data.bills[0].when.due, '2027-01-19');
+});
+
+test('an item that varies asks for a date, and undo gives its old one back', () => {
+  const p = at('2026-12-17', { income: [{ ...PAY, repeat: 'varies', when: on('2026-12-17') }] });
+  const id = pay(p, 'income', PAY, '2026-12-17');
+  assert.equal(p.data.income[0].when, null); // needs a date now
+  p.undoTransaction(id);
+  assert.equal(p.data.income[0].when.date, '2026-12-17');
+});
+
+test('undoing an older payment does not rewind a bill that has moved on', () => {
+  const p = at('2026-12-17');
+  const first = pay(p, 'bill', CAR, '2026-12-17');
+  pay(p, 'bill', CAR, '2026-12-17');
+  p.undoTransaction(first);
+  assert.equal(p.data.bills[0].when.due, '2027-02-19');
+});
+
+/* ── Looking ahead ───────────────────────────────────────── */
+
+test('the lowest point before payday counts every bill before it, and none after', () => {
+  const p = at('2026-12-17', { income: [PAY], bills: [CAR, { ...CAR, id: 'w', amount: 50, when: on('2026-12-23'), day: 23 }, { ...CAR, id: 'x', amount: 999, when: on('2026-12-26'), day: 26 }] });
+  const low = p.lowestAhead();
+  assert.equal(low.amount, 550);
+  assert.equal(low.until.date, '2026-12-24');
+});
+
+test('a late bill still counts, a late paycheck does not', () => {
+  const p = at('2026-12-27', { income: [PAY] });
+  const rows = p.upcomingRows('2026-12-31');
+  assert.deepEqual(plain(rows.map((r) => [r.item.name, r.late, r.balance])), [['Car', true, 600], ['Pay', true, 600]]);
+  assert.equal(p.lowestAhead().amount, 600);
+});
+
+test('bills due within 3 days raise a reminder', () => {
+  assert.equal(at('2026-12-16').billsDueSoon().length, 1);
+  assert.equal(at('2026-12-15').billsDueSoon().length, 0);
+  assert.equal(at('2026-12-19').billsDueSoon().length, 1);
+  assert.equal(at('2026-12-24').billsDueSoon().length, 1); // late still counts
+});
+
+/* ── Debts and edits ─────────────────────────────────────── */
+
+const LOAN = { id: 'loan', name: 'Loan', balance: 1000, payment: 400, rate: 0, day: 19 };
 
 test('undoing a payment restores exactly what it took off the debt', () => {
-  const bill = { ...CAR, debtId: 'loan' };
-  const p = at('2026-12-17', { bills: [bill], debts: [{ id: 'loan', name: 'Loan', balance: 250, payment: 400, rate: 0, day: 19 }] });
-  const id = p.recordBillPayment(bill, { amount: 400, date: '2026-12-17' });
+  const p = at('2026-12-17', { bills: [{ ...CAR, debtId: 'loan' }], debts: [{ ...LOAN, balance: 250 }] });
+  const id = pay(p, 'bill', CAR, '2026-12-17');
   assert.equal(p.data.debts[0].balance, 0);
   p.undoTransaction(id);
   assert.equal(p.data.debts[0].balance, 250);
-  assert.equal(p.data.ledger.length, 0);
+  assert.equal(p.data.bills[0].when.due, '2026-12-19');
+});
+
+test('correcting a payment amount corrects the debt too', () => {
+  const p = at('2026-12-17', { bills: [{ ...CAR, debtId: 'loan' }], debts: [LOAN] });
+  const id = pay(p, 'bill', CAR, '2026-12-17');
+  p.editTransaction(id, { amount: 450 });
+  assert.equal(p.data.debts[0].balance, 550);
+  assert.equal(p.checkingBalance(), 550);
+  p.undoTransaction(id);
+  assert.equal(p.data.debts[0].balance, 1000);
+});
+
+/* ── Data from the older budget version ──────────────────── */
+
+test('older bills get a real next date and keep their history', () => {
+  const old = { id: 'car', name: 'Car', amount: 400, day: 19, cat: 'Debt', accountId: 'a' };
+  const entry = (date) => ({ id: date, type: 'bill', billId: 'car', name: 'Car', amount: 400, accountId: 'a', date });
+  const due = (now, dates) => at(now, { bills: [old], ledger: dates.map(entry) }).data.bills[0].when.due;
+  assert.equal(due('2026-12-17', []), '2026-12-19');
+  assert.equal(due('2026-12-17', ['2026-11-19']), '2026-12-19');
+  assert.equal(due('2026-12-17', ['2026-12-16']), '2027-01-19');
+  assert.equal(due('2026-12-17', ['2026-03-19']), '2026-12-19');
+});
+
+test('empty placeholders from the older version are dropped, real ones kept', () => {
+  const p = at('2026-12-17', {
+    bills: [{ id: 'b1', name: 'Bill 1', amount: 0, day: 1 }, CAR],
+    goals: [{ id: 'g1', name: 'Goal', target: 0, saved: 0 }, { id: 'g2', name: 'Trip', target: 500, saved: 0 }],
+    debts: [{ id: 'd1', name: 'Debt', balance: 0, payment: 0 }, LOAN],
+  });
+  assert.deepEqual(plain([p.data.bills, p.data.goals, p.data.debts].map((l) => l.map((x) => x.name))), [['Car'], ['Trip'], ['Loan']]);
 });
 
 /* ── Sync between two phones ─────────────────────────────── */
@@ -194,13 +301,14 @@ test('both phones adding to one goal counts both amounts', async () => {
 
 test('both phones marking one bill paid records it once, debt included', async () => {
   const bill = { ...CAR, debtId: 'loan' };
-  const { one, two } = await pair({ bills: [bill], debts: [{ id: 'loan', name: 'Loan', balance: 5000, payment: 400, rate: 0, day: 19 }] });
-  one.recordBillPayment(one.data.bills[0], { amount: 400, date: '2026-12-17' });
-  two.recordBillPayment(two.data.bills[0], { amount: 400, date: '2026-12-17' });
+  const { one, two } = await pair({ bills: [bill], debts: [{ ...LOAN, balance: 5000 }] });
+  pay(one, 'bill', CAR, '2026-12-17');
+  pay(two, 'bill', CAR, '2026-12-16', 410); // same bill, different date and amount
   await one.syncNow(); await two.syncNow(); await one.syncNow();
   for (const p of [one, two]) {
     assert.equal(p.data.ledger.length, 1);
     assert.equal(p.data.debts[0].balance, 4600);
+    assert.equal(p.data.bills[0].when.due, '2027-01-19'); // moved on once
   }
 });
 
@@ -229,4 +337,12 @@ test('if the server loses its data, a phone restores it', async () => {
   server.data = null; server.rev = 'none';
   await one.syncNow();
   assert.equal(JSON.parse(server.data).bills[0].name, 'Car');
+});
+
+test('one phone moves a payday while the other records it: the recording wins', async () => {
+  const { one, two } = await pair({ income: [PAY] });
+  one.moveScheduled('income', one.data.income[0], '2026-12-23');
+  pay(two, 'income', PAY, '2026-12-17');
+  await one.syncNow(); await two.syncNow(); await one.syncNow();
+  for (const p of [one, two]) assert.equal(p.data.income[0].when.due, '2027-01-07');
 });

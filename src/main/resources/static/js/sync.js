@@ -43,11 +43,19 @@ function _mergeValue(base, mine, theirs) {
   return _same(mine, base) ? theirs : mine;
 }
 
+/** Both phones changed an item's next date: the one that has been recorded further along wins. */
+function _laterWhen(mine, theirs) {
+  if (!mine || !theirs) return null;
+  return theirs.due > mine.due ? theirs : mine;
+}
+
 /** Merges two versions of one record (or plain map), field by field. */
 function _mergeRecord(base, mine, theirs, totalField) {
   const out = {};
   new Set([...Object.keys(theirs), ...Object.keys(mine)]).forEach((k) => {
-    const value = k === totalField && base
+    const value = k === 'when' && base && !_same(mine[k], base[k]) && !_same(theirs[k], base[k])
+      ? _laterWhen(mine[k], theirs[k])
+      : k === totalField && base
       ? Math.max(0, Math.round((theirs[k] + mine[k] - base[k]) * 100) / 100)
       : _mergeValue(base?.[k], mine[k], theirs[k]);
     if (value !== undefined) out[k] = value;
@@ -72,15 +80,15 @@ function _mergeList(base, mine, theirs, keyOf, totalField) {
   return out;
 }
 
-/** If both phones marked the same bill paid for the same month, keep only one payment. */
+/** If both phones recorded the same bill or paycheck, keep only one. */
 function _dropDoublePayments(base, mine, theirs) {
   const known  = new Set((base.ledger || []).map((e) => e.id));
-  const isNew  = (e) => e.type === 'bill' && e.billId && e.period && !known.has(e.id);
+  const isNew  = (e) => e.when && !known.has(e.id);
   const myIds  = new Set(mine.ledger.map((e) => e.id));
   const others = theirs.ledger.filter((e) => isNew(e) && !myIds.has(e.id));
   const shared = new Set(theirs.ledger.map((e) => e.id));
   return mine.ledger.filter((e) => isNew(e) && !shared.has(e.id)).reduce((data, e) => {
-    const i = others.findIndex((o) => o.billId === e.billId && o.period === e.period && o.amount === e.amount);
+    const i = others.findIndex((o) => o.billId === e.billId && o.incomeId === e.incomeId && o.when.due === e.when.due);
     if (i < 0) return data;
     others.splice(i, 1);
     return withoutTransaction(data, e.id);

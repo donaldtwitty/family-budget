@@ -162,12 +162,12 @@ function _buildContext() {
   const today = todayISO();
 
   const accs = (AppData.accounts || []).map((a) =>
-    `${a.name}: balance ${fmt(realBalance(a.id))}, safe to spend ${fmt(safeToSpend(a.id))}`
+    `${a.name}: balance ${fmt(realBalance(a.id))}`
   ).join('\n');
 
-  const upcoming = (AppData.accounts || []).flatMap((a) =>
-    pendingBills(a.id).map((b) => `${b.name} — ${fmt(b.amount)} due the ${ord(b.day)} (${a.name})`)
-  );
+  const low      = lowestAhead();
+  const upcoming = upcomingRows(addDays(today, 31)).map((r) =>
+    `${r.date}${r.late ? ' (late)' : ''}: ${r.item.name} ${r.kind === 'income' ? '+' : '-'}${fmt(r.item.amount)}, balance after ${fmt(r.balance)}`);
 
   const monthTotal = thisMonthSpending().reduce((s, e) => s + e.amount, 0);
   const catLines   = spendingByCategory().slice(0, 10)
@@ -183,14 +183,18 @@ function _buildContext() {
     .map((d) => `  ${d.name}: ${fmt(d.balance)} balance, ${fmt(d.payment)}/mo, ${d.rate}% APR`)
     .join('\n');
 
-  return `You are a friendly and concise budget assistant built into a family finance app.
+  return `You are a friendly and concise assistant built into a family ledger app.
 Keep answers to 2–4 sentences unless the user asks for detail. Use the numbers below — never invent figures.
 Today is ${today}.
 
 ACCOUNTS
 ${accs || 'No accounts'}
 
-UPCOMING BILLS (pending / overdue)
+CHECKING BALANCE (all checking accounts): ${fmt(checkingBalance())}
+SAVINGS BALANCE (all savings accounts): ${fmt(savingsBalance())}
+LOWEST CHECKING BALANCE ${low.until ? `BEFORE ${low.until.item.name} ON ${low.until.date}` : 'IN THE NEXT 30 DAYS'}: ${fmt(low.amount)}
+
+EXPECTED IN CHECKING IN THE NEXT 30 DAYS
 ${upcoming.length ? upcoming.join('\n') : 'None'}
 
 SPENDING THIS MONTH

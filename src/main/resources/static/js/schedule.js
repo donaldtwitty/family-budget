@@ -1,0 +1,265 @@
+/**
+ * schedule.js — Expected paychecks and bills, the household running balance,
+ * and the look-ahead that shows where the balance is going.
+ *
+ * Every scheduled item (AppData.bills, AppData.income) has:
+ *   repeat  how often it happens (see REPEATS)
+ *   when    its next occurrence: { due, date }, or null when it has no date yet
+ *           due  = the date the pattern gives;  date = when it is really expected.
+ *           Moving one occurrence changes `date` only, so the pattern is untouched.
+ *   day     day of the month the pattern uses (and day2, for twice a month)
+ *
+ * Recording an occurrence adds it to the ledger and moves `when` to the next one.
+ */
+
+/* eslint-disable no-unused-vars */
+
+const REPEATS = {
+  once:        'One time',
+  weekly:      'Every week',
+  biweekly:    'Every 2 weeks',
+  semimonthly: 'Twice a month',
+  monthly:     'Every month',
+  quarterly:   'Every 3 months',
+  yearly:      'Every year',
+  varies:      'It varies',
+};
+const REPEAT_DAYS   = { weekly: 7, biweekly: 14 };
+const REPEAT_MONTHS = { monthly: 1, quarterly: 3, yearly: 12 };
+
+/* ── Dates (all "YYYY-MM-DD" strings) ────────────────────── */
+
+function _toISO(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function parseISO(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function addDays(iso, days) {
+  const d = parseISO(iso);
+  d.setDate(d.getDate() + days);
+  return _toISO(d);
+}
+
+/** Whole days from one date to another. */
+function daysBetween(from, to) { return Math.round((parseISO(to) - parseISO(from)) / 86400000); }
+
+/** The given day `months` after a date's month; day 31 means the last day of shorter months. */
+function _dayInMonth(iso, months, day) {
+  const d = parseISO(iso);
+  const last = new Date(d.getFullYear(), d.getMonth() + months + 1, 0);
+  return _toISO(new Date(last.getFullYear(), last.getMonth(), Math.min(day, last.getDate())));
+}
+
+/* ── The pattern ─────────────────────────────────────────── */
+
+/** The occurrence after `when`, or null if there isn't one or its date isn't known. */
+function nextWhen(item, when) {
+  if (!when) return null;
+  let due = null;
+  if (REPEAT_DAYS[item.repeat]) {
+    due = addDays(when.due, REPEAT_DAYS[item.repeat]);
+  } else if (REPEAT_MONTHS[item.repeat]) {
+    due = _dayInMonth(when.due, REPEAT_MONTHS[item.repeat], item.day);
+  } else if (item.repeat === 'semimonthly') {
+    due = [0, 1].flatMap((m) => [item.day, item.day2].map((day) => _dayInMonth(when.due, m, day)))
+      .filter((d) => d > when.due).sort()[0];
+  }
+  return due ? { due, date: due } : null;
+}
+
+/**
+ * Gives a bill or paycheck from an older version (day of the month only) a real next date:
+ * the month after the one its latest payment covered, or this month if it has none.
+ */
+function upgradeScheduled(item, ledger, idField) {
+  if (item.repeat) return item;
+  const out  = { ...item, repeat: 'monthly', day: Math.min(31, Math.max(1, parseInt(item.day, 10) || 1)) };
+  const last = ledger.filter((e) => e[idField] === item.id).map((e) => e.date).sort().pop();
+  const thisMonth = _dayInMonth(todayISO(), 0, out.day);
+  let due = thisMonth;
+  if (last) {
+    const covered = [-1, 0, 1].map((m) => _dayInMonth(last, m, out.day))
+      .sort((a, b) => Math.abs(daysBetween(last, a)) - Math.abs(daysBetween(last, b)))[0];
+    due = _dayInMonth(covered, 1, out.day);
+    if (daysBetween(due, todayISO()) > 45) due = thisMonth; // not used for a while: start fresh
+  }
+  out.when = { due, date: due };
+  return out;
+}
+
+/* ── Scheduled items ─────────────────────────────────────── */
+
+/** @param {'bill'|'income'} kind */
+function scheduleList(kind) { return kind === 'income' ? AppData.income : AppData.bills; }
+
+function findScheduled(kind, id) { return scheduleList(kind).find((i) => i.id === id); }
+
+function _updateScheduled(kind, id, changes) {
+  const key = kind === 'income' ? 'income' : 'bills';
+  AppData[key] = AppData[key].map((i) => i.id === id ? { ...i, ...changes } : i);
+}
+
+/** Adds the next occurrence to the ledger and moves the item on. @returns {string} entry id */
+function recordScheduled(kind, item, { amount, date, note = '', accountId, name, category }) {
+  const isIncome = kind === 'income';
+  const entry = {
+    // A one-time purchase planned ahead is still ordinary spending once it happens
+    type: isIncome ? 'income' : item.repeat === 'once' ? 'expense' : 'bill',
+    name: name || item.name, amount, date, note,
+    category:  category || (isIncome ? 'Income' : item.cat),
+    accountId: accountId || item.accountId,
+    billId:    isIncome ? null : item.id,
+    incomeId:  isIncome ? item.id : null,
+    when:      item.when,
+  };
+  const debt = item.debtId && AppData.debts.find((d) => d.id === item.debtId);
+  if (debt) {
+    const interest  = debt.rate > 0 ? debt.balance * (debt.rate / 100) / 12 : 0;
+    const principal = Math.min(debt.balance, Math.max(0, amount - interest));
+    entry.debtId    = debt.id;
+    entry.debtDelta = principal;
+    AppData.debts   = AppData.debts.map((d) => d.id === debt.id ? { ...d, balance: d.balance - principal } : d);
+  }
+  _updateScheduled(kind, item.id, { when: nextWhen(item, item.when) });
+  return logTransaction(entry);
+}
+
+/** Passes over the next occurrence without recording anything. */
+function skipScheduled(kind, item) {
+  _updateScheduled(kind, item.id, { when: nextWhen(item, item.when) });
+  saveAppData();
+}
+
+/** Changes the date of the next occurrence only. */
+function moveScheduled(kind, item, date) {
+  _updateScheduled(kind, item.id, { when: { due: item.when ? item.when.due : date, date } });
+  saveAppData();
+}
+
+/* ── Running balance ─────────────────────────────────────── */
+
+/** 'checking' or 'savings' for an account id (unknown accounts count as checking). */
+function accountType(id) {
+  return AppData.accounts.find((a) => a.id === id)?.type === 'savings' ? 'savings' : 'checking';
+}
+
+/** All checking accounts together: the money the household spends from. */
+function checkingBalance() { return _typeBalance('checking'); }
+
+/** All savings accounts together. */
+function savingsBalance() { return _typeBalance('savings'); }
+
+function _typeBalance(type) {
+  return AppData.accounts.filter((a) => accountType(a.id) === type).reduce((sum, a) => sum + realBalance(a.id), 0);
+}
+
+/**
+ * Every entry, newest first. Each shows the balance after it for its kind of account:
+ * the checking total for checking entries, the savings total for savings entries.
+ * Balances start from the accounts' starting balances and never reset.
+ * A transfer between two accounts of the same kind shows once, since it doesn't change that total.
+ */
+function ledgerRows() {
+  const totals = { checking: 0, savings: 0 };
+  AppData.accounts.forEach((a) => { totals[accountType(a.id)] += Number(a.openingBalance) || 0; });
+  const order = new Map(AppData.ledger.map((e, i) => [e.id, i]));
+  const legs  = new Map();
+  AppData.ledger.filter((e) => e.transferId).forEach((e) => legs.set(`${e.transferId}/${e.type}`, e));
+  const rows = [...AppData.ledger]
+    .sort((a, b) => a.date.localeCompare(b.date) || order.get(a.id) - order.get(b.id))
+    .map((entry) => {
+      const type = accountType(entry.accountId);
+      totals[type] += signedAmount(entry);
+      return { entry, type, balance: totals[type] };
+    });
+  const sameKind = (e) => {
+    const other = legs.get(`${e.transferId}/transfer-in`);
+    return other && accountType(other.accountId) === accountType(e.accountId);
+  };
+  return rows.filter(({ entry }) => !(entry.transferId && entry.type === 'transfer-out' && sameKind(entry))).reverse();
+}
+
+/**
+ * What is expected in checking from now through a date, oldest first, with the projected balance.
+ * Late bills still count, since they have to be paid. Late pay does not, until it arrives.
+ */
+function upcomingRows(through) {
+  const today = todayISO();
+  const rows  = ['income', 'bill'].flatMap((kind) => scheduleList(kind)
+    .filter((item) => accountType(item.accountId) === 'checking').flatMap((item) => {
+    const found = [];
+    for (let when = item.when; when && when.date <= through && found.length < 60; when = nextWhen(item, when)) {
+      found.push({ kind, item, date: when.date, first: !found.length, late: when.date < today });
+    }
+    return found;
+  }));
+  const effective = (r) => (r.late ? today : r.date);
+  rows.sort((a, b) => effective(a).localeCompare(effective(b))
+    || b.late - a.late || a.date.localeCompare(b.date)
+    || (a.kind === 'income' ? 0 : 1) - (b.kind === 'income' ? 0 : 1));
+  let balance = checkingBalance();
+  return rows.map((r) => {
+    if (r.kind === 'bill') balance -= r.item.amount;
+    else if (!r.late) balance += r.item.amount;
+    return { ...r, balance };
+  });
+}
+
+/**
+ * The lowest checking gets before the next money comes in (after today),
+ * or over the next 30 days when nothing is expected.
+ * @returns {{ amount: number, until: object|null }}
+ */
+function lowestAhead() {
+  const today = todayISO();
+  const rows  = upcomingRows(addDays(today, 62));
+  const until = rows.find((r) => r.kind === 'income' && r.date > today) || null;
+  const limit = until ? until.date : addDays(today, 31);
+  const amount = rows.filter((r) => r.date < limit)
+    .reduce((low, r) => Math.min(low, r.balance), checkingBalance());
+  return { amount, until };
+}
+
+/** Next unpaid occurrence of each bill that is late, due today, or due within 3 days. */
+function billsDueSoon() {
+  const today = todayISO();
+  return AppData.bills.filter((b) => b.when)
+    .map((bill) => ({ bill, daysLeft: daysBetween(today, bill.when.date) }))
+    .filter(({ daysLeft }) => daysLeft <= 3);
+}
+
+/* ── Changing recorded entries ───────────────────────────── */
+
+/** Edits an entry, carrying any amount change through to its linked debt or goal. */
+function editTransaction(id, changes) {
+  const entry = AppData.ledger.find((e) => e.id === id);
+  if (!entry) return;
+  const updated = { ...entry, ...changes };
+  const diff    = updated.amount - entry.amount;
+  if (entry.debtId && diff) {
+    const debt  = AppData.debts.find((d) => d.id === entry.debtId);
+    const before = debt ? debt.balance + entry.debtDelta : 0;
+    updated.debtDelta = Math.min(before, Math.max(0, entry.debtDelta + diff));
+    AppData.debts = AppData.debts.map((d) => d.id === entry.debtId ? { ...d, balance: before - updated.debtDelta } : d);
+  }
+  if (entry.goalId && diff) {
+    AppData.goals = AppData.goals.map((g) => g.id === entry.goalId ? { ...g, saved: Math.max(0, g.saved + diff) } : g);
+  }
+  AppData.ledger = AppData.ledger.map((e) => e.id === id ? updated : e);
+  saveAppData();
+}
+
+/** Adds one visible line that brings an account to the bank's figure. */
+function matchBankBalance(accountId, actual) {
+  const diff = Math.round((actual - realBalance(accountId)) * 100) / 100;
+  if (!diff) return false;
+  logTransaction({
+    type: diff > 0 ? 'adjust-in' : 'adjust-out', name: 'Matched to bank', amount: Math.abs(diff),
+    date: todayISO(), category: 'Adjustment', accountId,
+  });
+  return true;
+}

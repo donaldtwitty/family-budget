@@ -5,52 +5,6 @@
 
 /* eslint-disable no-unused-vars */
 
-/* ── Header ─────────────────────────────────────────────── */
-
-/**
- * Builds or refreshes the dual-account header cards.
- */
-function updateHeader() {
-  document.getElementById('hlbl').textContent = new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' });
-  const container = document.getElementById('account-cards');
-  if (!container) return;
-
-  // Rebuild cards when an account is added, removed or renamed here or on another phone
-  const signature = JSON.stringify(AppData.accounts.map((a) => [a.id, a.name]));
-  if (container.dataset.signature !== signature) {
-    container.dataset.signature = signature;
-    container.innerHTML = AppData.accounts.map((acc) => `
-      <div class="acc-card" id="acc-card-${esc(acc.id)}" data-acc-id="${esc(acc.id)}">
-        <div class="acc-card__header">
-          <p class="acc-card__name" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</p>
-          <div class="acc-card__actions">
-            <button class="acc-card__edit" data-action="edit-account" data-id="${esc(acc.id)}" aria-label="Edit ${esc(acc.name)}">${ICON_PENCIL}</button>
-            <button class="acc-card__edit acc-card__del" data-action="del-account" data-id="${esc(acc.id)}" aria-label="Delete ${esc(acc.name)}">${ICON_TRASH}</button>
-          </div>
-        </div>
-        <p class="acc-card__safe-label">Safe to Spend</p>
-        <p class="acc-card__safe" id="safe-${esc(acc.id)}" data-action="show-account-breakdown" data-id="${esc(acc.id)}" role="button" tabindex="0">—</p>
-        <p class="acc-card__bal-label">Balance</p>
-        <p class="acc-card__bal"  id="bal-${esc(acc.id)}">—</p>
-      </div>`).join('') +
-      `<button class="acc-card acc-card--add" data-action="add-account" aria-label="Add account">
-        <span class="acc-card--add__icon">+</span>
-        <span>Add</span>
-      </button>`;
-  }
-
-  AppData.accounts.forEach((acc) => {
-    const bal    = realBalance(acc.id);
-    const safe   = safeToSpend(acc.id);
-    const safeEl = document.getElementById(`safe-${acc.id}`);
-    const balEl  = document.getElementById(`bal-${acc.id}`);
-    const cardEl = document.getElementById(`acc-card-${acc.id}`);
-    if (safeEl) safeEl.textContent = fmt(safe);
-    if (balEl)  balEl.textContent  = fmt(bal);
-    if (cardEl) cardEl.dataset.state = safe < 0 ? 'negative' : safe < 100 ? 'warning' : 'positive';
-  });
-}
-
 /* ── Dynamic styles ──────────────────────────────────────── */
 
 /**
@@ -83,56 +37,10 @@ function renderProgressBar(pct, style, fill) {
 }
 
 /**
- * @param {object}  bill
- * @param {string}  status
- * @param {boolean} showEdit
- * @returns {string}
- */
-function renderBillRow(bill, status, showEdit) {
-  const acc      = AppData.accounts.find((a) => a.id === bill.accountId) || AppData.accounts[0];
-  const due      = unpaidDues(bill)[0];
-  const editBtns = showEdit ? `
-    <div class="edit-btns">
-      <button class="icon-btn icon-btn--hist" data-action="show-bill-history" data-id="${esc(bill.id)}" title="Payment history">📋</button>
-      <button class="icon-btn icon-btn--edit" data-action="edit-bill" data-id="${esc(bill.id)}">${ICON_PENCIL}</button>
-      <button class="icon-btn icon-btn--del"  data-action="del-bill"  data-id="${esc(bill.id)}">${ICON_TRASH}</button>
-    </div>` : '';
-  const isPayable   = status === 'pending' || status === 'overdue';
-  const quickPayBtn = (!showEdit && isPayable)
-    ? `<button class="quick-pay-btn" data-action="quick-pay-bill" data-id="${esc(bill.id)}">✓ Paid</button>` : '';
-  const rowAction   = isPayable
-    ? `data-action="pay-bill" data-id="${esc(bill.id)}" role="button" tabindex="0"`
-    : status === 'paid' ? `data-action="view-bill-history" data-id="${esc(bill.id)}" role="button" tabindex="0"` : '';
-
-  return `
-    <div class="card bill-row bill-row--${status}" ${rowAction} data-id="${esc(bill.id)}">
-      <span class="bill-status-badge bill-status-badge--${status}">${status.toUpperCase()}</span>
-      <div class="bill-info">
-        <div class="bill-name-row">
-          <span class="bill-name-text">${esc(bill.name)}</span>
-          ${bill.auto ? '<span class="auto-badge">AUTO</span>' : ''}
-        </div>
-        <div class="bill-meta">
-          <span class="cat-badge ${catClass(bill.cat)}">${esc(bill.cat || 'Other')}</span>
-          <span class="due-text">Due ${due ? shortDate(due.date) : ord(bill.day)}</span>
-          <span class="acc-tag" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</span>
-        </div>
-      </div>
-      <div class="bill-right">
-        <span class="bill-amount">${fmt(bill.amount)}</span>
-        <span class="bill-annual">${fmt(bill.amount * 12)}/yr</span>
-        ${editBtns}
-        ${quickPayBtn}
-      </div>
-    </div>`;
-}
-
-/**
  * @param {object}  entry
- * @param {boolean} showBalance
  * @returns {string}
  */
-function renderLedgerRow(entry, showBalance) {
+function renderLedgerRow(entry) {
   const isIncome   = entry.type === 'income';
   const isExpense  = entry.type === 'expense';
   const isGoal     = entry.type === 'goal';
@@ -141,15 +49,6 @@ function renderLedgerRow(entry, showBalance) {
   const isPositive = isIncome || isTransIn;
   const acc        = AppData.accounts.find((a) => a.id === entry.accountId);
   const emoji      = isIncome ? '💵' : isGoal ? '🎯' : isTransIn ? '↙️' : isTransOut ? '↗️' : isExpense ? spendEmoji(entry.category) : '🧾';
-
-  const balanceCols = showBalance && entry.runningBalance
-    ? `<div class="register-balances">
-        ${AppData.accounts.map((a) => `
-          <div class="register-bal ${a.id === entry.accountId ? 'register-bal--active' : ''}">
-            <span class="register-bal__label">${esc(a.name)}</span>
-            <span class="register-bal__val">${fmt(entry.runningBalance[a.id] || 0)}</span>
-          </div>`).join('')}
-       </div>` : '';
 
   return `
     <div class="ledger-row ledger-row--${entry.type}" data-name="${esc(entry.name.toLowerCase())}">
@@ -164,153 +63,7 @@ function renderLedgerRow(entry, showBalance) {
         </span>
         <button class="icon-btn icon-btn--del" data-action="del-transaction" data-id="${esc(entry.id)}">${ICON_TRASH}</button>
       </div>
-      ${balanceCols}
     </div>`;
-}
-
-/* ── Home Tab ────────────────────────────────────────────── */
-
-/** @param {boolean} showIncome @returns {string} */
-function renderHome(showIncome) {
-  const allPending = pendingBills();
-
-  const pendingRows = allPending.length
-    ? allPending.map((b) => renderBillRow(b, getBillStatus(b), false)).join('')
-    : '<div class="empty-state">No pending bills 🎉</div>';
-
-  const recent     = getSortedLedger().slice(0, 5);
-  const recentRows = recent.length
-    ? recent.map((e) => renderLedgerRow(e, false)).join('')
-    : '<div class="empty-state">No transactions yet — tap Log Income to start</div>';
-
-  const goalMini = AppData.goals.map((g) => {
-    const p = g.target > 0 ? (g.saved / g.target) * 100 : 0;
-    return `<div class="card goal-mini mb-8">
-      <div class="goal-mini__row">
-        <span class="goal-mini__emoji">${esc(g.emoji)}</span>
-        <div class="goal-mini__info">
-          <p class="goal-mini__name">${esc(g.name)}</p>
-          <p class="goal-mini__sub">${fmt(g.saved)} of ${fmt(g.target)}</p>
-        </div>
-        <span class="goal-mini__pct">${Math.round(p)}%</span>
-      </div>
-      ${renderProgressBar(p, 'light', 'green')}
-    </div>`;
-  }).join('');
-
-  const incomeCards = AppData.income.map((i) => {
-    const acc = AppData.accounts.find((a) => a.id === i.accountId);
-    return `<button class="income-source-btn" data-action="log-income-source" data-id="${esc(i.id)}">
-      <span class="income-source-btn__name">${esc(i.name)}</span>
-      <span class="income-source-btn__amt">${fmt(i.amount)}</span>
-      <span class="income-source-btn__acc" data-acc-id="${esc(i.accountId)}">${esc(acc ? acc.name : '')}</span>
-    </button>`;
-  }).join('');
-
-  const nw       = netWorth();
-  const monthInc = thisMonthIncomeTotal();
-  const monthOut = thisMonthOutgoingTotal();
-  const monthNet = monthInc - monthOut;
-
-  return `
-    <div class="net-worth-bar">
-      <span class="net-worth-bar__label">Net Worth</span>
-      <span class="net-worth-bar__val ${nw >= 0 ? 'net-worth-bar__val--pos' : 'net-worth-bar__val--neg'}">${fmt(nw)}</span>
-    </div>
-    ${(monthInc > 0 || monthOut > 0) ? `
-    <div class="card pnl-card">
-      <div class="pnl-row"><span class="pnl-row__label">📥 In</span><span class="pnl-row__val pnl-row__val--in">${fmt(monthInc)}</span></div>
-      <div class="pnl-row"><span class="pnl-row__label">📤 Out</span><span class="pnl-row__val pnl-row__val--out">${fmt(monthOut)}</span></div>
-      <div class="pnl-row pnl-row--net"><span class="pnl-row__label">Net</span><span class="pnl-row__val ${monthNet >= 0 ? 'pnl-row__val--pos' : 'pnl-row__val--neg'}">${monthNet >= 0 ? '+' : ''}${fmt(monthNet)}</span></div>
-    </div>` : ''}
-    <div class="log-income-bar">
-      <button class="btn btn--log-income" data-action="show-log-income">
-        ${ICON_DOLLAR} ${showIncome ? 'Hide Income' : 'Log Income'}
-      </button>
-      <button class="btn btn--subtle" data-action="show-transfer">⇄ Transfer</button>
-      <button class="btn btn--register" data-action="show-register">
-        ${ICON_BOOK} Register
-      </button>
-    </div>
-    ${showIncome ? `<div class="income-source-grid">${incomeCards}</div>` : ''}
-    <p class="section-heading mt-6">⚠️ Pending Bills</p>
-    ${pendingRows}
-    <p class="section-heading mt-6">🕐 Recent Transactions</p>
-    ${recentRows}
-    ${AppData.goals.length ? `<p class="section-heading mt-6">🎯 Savings Goals</p>${goalMini}` : ''}
-    <div class="settings-btns">
-      <button class="btn btn--subtle" data-action="show-sync">⇄ Sync Phones</button>
-      <button class="btn btn--subtle" data-action="show-install">📲 Install App</button>
-      <button class="btn btn--subtle" data-action="show-pin-settings">🔐 PIN Lock</button>
-      <button class="btn btn--subtle" data-action="show-api-key-settings">🔑 Receipt Scan</button>
-      <button class="btn btn--subtle" data-action="enable-notifications">🔔 Bill Reminders</button>
-    </div>`;
-}
-
-/* ── Bills Tab ───────────────────────────────────────────── */
-
-/** @param {boolean} showIncome @param {string} activeFilter @returns {string} */
-function renderBills(showIncome, activeFilter) {
-  const accountSummaries = AppData.accounts.map((acc) => {
-    const total = AppData.bills.filter((b) => b.accountId === acc.id).reduce((s, b) => s + b.amount, 0);
-    return `<div class="summary-card">
-      <p class="summary-card__label" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</p>
-      <p class="summary-card__value">${fmt(total)}/mo</p>
-      <p class="summary-card__annual">${fmt(total * 12)}/yr</p>
-    </div>`;
-  }).join('');
-
-  const incomeRows = AppData.income.map((i) => {
-    const acc      = AppData.accounts.find((a) => a.id === i.accountId);
-    const received = incomeReceivedThisMonth(i.id);
-    const totalRec = received.reduce((s, e) => s + e.amount, 0);
-    const badge    = received.length
-      ? `<span class="income-status income-status--received">✓ RECEIVED</span>`
-      : `<span class="income-status income-status--expected">EXPECTED</span>`;
-    const receivedDetail = received.map((e) =>
-      `<div class="income-row__entry-row">
-        <p class="income-row__entry">↳ ${esc(e.date)} &nbsp;${fmt(e.amount)}${e.note ? ` · ${esc(e.note)}` : ''}</p>
-        <button class="icon-btn icon-btn--del" data-action="del-transaction" data-id="${esc(e.id)}" title="Delete this entry">${ICON_TRASH}</button>
-      </div>`
-    ).join('');
-    return `<div class="card income-row">
-      <div class="income-row__main">
-        <div>
-          <p class="income-row__name">${esc(i.name)} ${badge}</p>
-          <p class="income-row__day">Expected ${ord(i.day)} · <span data-acc-id="${esc(i.accountId)}">${esc(acc ? acc.name : '')}</span></p>
-          ${receivedDetail}
-        </div>
-        <div class="income-row__right">
-          <p class="income-row__amount">${received.length ? fmt(totalRec) : fmt(i.amount)}</p>
-          <button class="icon-btn icon-btn--edit" data-action="edit-income" data-id="${esc(i.id)}">${ICON_PENCIL}</button>
-          <button class="icon-btn icon-btn--del"  data-action="del-income"  data-id="${esc(i.id)}">${ICON_TRASH}</button>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-
-  const unlinked = unlinkedIncomeThisMonth();
-  const unlinkedRows = unlinked.length ? `
-    <p class="section-heading mt-2 mb-4">Other Income This Month</p>
-    ${unlinked.map((e) => renderLedgerRow(e, false)).join('')}
-  ` : '';
-
-  const sorted   = [...AppData.bills].sort((a, b) => a.day - b.day);
-  const filtered = activeFilter === 'All' ? sorted : sorted.filter((b) => b.cat === activeFilter);
-  const chips    = ['All', ...BILL_CATEGORIES].map((c) =>
-    `<button class="chip ${activeFilter === c ? 'active' : ''}" data-action="set-filter" data-filter="${esc(c)}">${esc(c)}</button>`
-  ).join('');
-
-  return `
-    <div class="summary-grid">${accountSummaries}</div>
-    <button class="section-toggle" data-action="toggle-inc" aria-expanded="${showIncome}">
-      <span class="section-toggle__label">${ICON_DOLLAR} Income Sources</span>
-      <span class="section-toggle__icon">${showIncome ? ICON_CHEVRON_UP : ICON_CHEVRON_DOWN}</span>
-    </button>
-    ${showIncome ? incomeRows + unlinkedRows + `<button class="btn btn--outline-green btn--icon mb-14" data-action="add-income">${ICON_PLUS} Add Income Source</button>` : ''}
-    <div class="chips">${chips}</div>
-    ${filtered.map((b) => renderBillRow(b, getBillStatus(b), true)).join('')}
-    <button class="btn btn--outline-green btn--icon mt-4" data-action="add-bill">${ICON_PLUS} Add Bill</button>`;
 }
 
 /* ── Spend Tab ───────────────────────────────────────────── */
@@ -364,13 +117,13 @@ function renderSpend(spendFilter, viewKey, search) {
   const txRows = sortedDates.length
     ? sortedDates.map((date) => `
         <p class="section-heading mt-6">${friendlyDate(date)}</p>
-        ${groups[date].map((e) => renderLedgerRow(e, false)).join('')}
+        ${groups[date].map((e) => renderLedgerRow(e)).join('')}
       `).join('')
     : `<div class="empty-state">${searchTerm ? `No results for "${esc(searchTerm)}"` : 'No expenses logged this month yet 👍'}</div>`;
 
   const incomeRows = incomeEntries.length ? `
     <p class="section-heading mt-6">💵 Income — ${esc(monthLabel)}</p>
-    <div class="income-this-month">${incomeEntries.map((e) => renderLedgerRow(e, false)).join('')}</div>
+    <div class="income-this-month">${incomeEntries.map((e) => renderLedgerRow(e)).join('')}</div>
   ` : '';
 
   return `
@@ -385,18 +138,6 @@ function renderSpend(spendFilter, viewKey, search) {
       <button class="month-nav__btn" data-action="prev-month">‹</button>
       <span class="month-nav__label">${esc(monthLabel)}</span>
       <button class="month-nav__btn" data-action="next-month"${isCurrentMonth ? ' disabled' : ''}>›</button>
-    </div>
-    <div class="spend-btn-stack">
-      <button class="btn btn--primary btn--icon" data-action="add-expense">${ICON_PLUS} Log an Expense</button>
-      <button class="btn btn--outline-green btn--icon" data-action="start-csv-import">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        Import Bank CSV
-      </button>
-    </div>
-    <div class="spend-tools">
-      <button class="btn btn--subtle" data-action="show-budget-settings">💰 Budgets</button>
-      <button class="btn btn--subtle" data-action="show-ytd-summary">📅 YTD</button>
-      <button class="btn btn--subtle" data-action="export-csv">📤 Export</button>
     </div>
     <input id="spend-search" class="spend-search" type="search"
            placeholder="Search transactions…" value="${esc(searchTerm)}" autocomplete="off" />
@@ -461,7 +202,7 @@ function renderDebts() {
     const linkedBill  = AppData.bills.find((b) => b.debtId === d.id);
     const linkedBadge = linkedBill
       ? `<span class="debt-linked-badge">🔗 Linked to "${esc(linkedBill.name)}" bill</span>`
-      : `<span class="debt-linked-badge debt-linked-badge--none">No bill linked — <button class="debt-link-hint" data-action="add-bill">link a bill</button></span>`;
+      : `<span class="debt-linked-badge debt-linked-badge--none">No bill linked — <button class="debt-link-hint" data-action="add-scheduled" data-kind="bill">link a bill</button></span>`;
 
     return `<div class="card debt-card">
       <div class="debt-card__header">

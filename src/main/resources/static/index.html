@@ -24,7 +24,6 @@
     <div class="hdr-top">
       <div class="hdr-branding">
         <h1 class="app-name">Family Budget</h1>
-        <p class="app-month" id="hlbl"></p>
       </div>
       <div class="hdr-right">
         <button class="dark-mode-btn" id="dark-mode-btn" data-action="toggle-dark-mode" aria-label="Toggle dark mode" title="Toggle dark mode">🌙</button>
@@ -32,10 +31,8 @@
       </div>
     </div>
 
-    <!-- Dual account cards populated by updateHeader() in render.js -->
-    <div class="account-cards" id="account-cards">
-      <!-- Injected at runtime for each account in AppData.accounts -->
-    </div>
+    <!-- Balances, filled in by updateHeader() in ledger.js -->
+    <div id="hdr-figures"></div>
   </header>
 
   <!-- ── Tab Content ── -->
@@ -48,44 +45,41 @@
         <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
         <polyline points="9 22 9 12 15 12 15 22"/>
       </svg>
-      <span>Home</span>
+      <span>Ledger</span>
     </button>
 
-    <button class="nav-tab" data-action="set-tab" data-tab="bills" style="position:relative">
+    <button class="nav-tab" data-action="set-tab" data-tab="scheduled" style="position:relative">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/>
         <line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/>
         <line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
       </svg>
-      <span>Bills</span>
+      <span>Scheduled</span>
       <span class="nav-badge" id="bills-badge" aria-label="bills due soon"></span>
     </button>
 
-    <button class="nav-tab nav-tab--spend" data-action="set-tab" data-tab="spend" aria-label="Log spending">
+    <button class="nav-tab nav-tab--spend" data-action="add-entry" aria-label="Add to ledger">
       <div class="nav-tab__fab" aria-hidden="true">
         <svg viewBox="0 0 24 24" focusable="false">
           <line x1="12" y1="5" x2="12" y2="19" stroke-linecap="round"/>
           <line x1="5" y1="12" x2="19" y2="12" stroke-linecap="round"/>
         </svg>
       </div>
-      <span>Spend</span>
+      <span>Add</span>
     </button>
 
-    <button class="nav-tab" data-action="set-tab" data-tab="goals">
+    <button class="nav-tab" data-action="set-tab" data-tab="spend">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <circle cx="12" cy="12" r="10"/>
-        <circle cx="12" cy="12" r="6"/>
-        <circle cx="12" cy="12" r="2"/>
+        <line x1="6" y1="20" x2="6" y2="13"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="9"/>
       </svg>
-      <span>Goals</span>
+      <span>Spending</span>
     </button>
 
-    <button class="nav-tab" data-action="set-tab" data-tab="debts">
+    <button class="nav-tab" data-action="set-tab" data-tab="more">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <rect x="1" y="4" width="22" height="16" rx="2" ry="2"/>
-        <line x1="1" y1="10" x2="23" y2="10"/>
+        <line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>
       </svg>
-      <span>Debts</span>
+      <span>More</span>
     </button>
   </nav>
 
@@ -105,8 +99,10 @@
   <script src="js/utils.js"></script>
   <script src="js/state.js"></script>
   <script src="js/sync.js"></script>
+  <script src="js/schedule.js"></script>
   <script src="js/render.js"></script>
   <script src="js/modals.js"></script>
+  <script src="js/ledger.js"></script>
   <script src="js/receipt.js"></script>
   <script src="js/import.js"></script>
   <script src="js/chat.js"></script>
