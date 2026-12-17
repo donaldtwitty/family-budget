@@ -189,7 +189,7 @@ function showPayBillModal(billId) {
   `);
 }
 
-let _lastPaymentUndo = null; // { txId, debtId, debtDelta }
+let _lastPaymentId = null;
 
 function saveBillPayment(billId) {
   const bill  = AppData.bills.find((b) => b.id === billId);
@@ -199,21 +199,7 @@ function saveBillPayment(billId) {
   const note   = val('f-note');
   if (amount <= 0) { alert('Please enter a valid amount.'); return; }
 
-  const txId = logTransaction({ type: 'bill', name: bill.name, amount, date, category: bill.cat, accountId: bill.accountId, billId, note });
-
-  let debtDelta = 0;
-  if (bill.debtId) {
-    AppData.debts = AppData.debts.map((d) => {
-      if (d.id !== bill.debtId) return d;
-      const monthlyInterest = d.rate > 0 ? d.balance * (d.rate / 100) / 12 : 0;
-      const principal       = Math.max(0, amount - monthlyInterest);
-      debtDelta = principal;
-      return { ...d, balance: Math.max(0, d.balance - principal) };
-    });
-    saveAppData();
-  }
-
-  _lastPaymentUndo = { txId, debtId: bill.debtId || null, debtDelta };
+  _lastPaymentId = recordBillPayment(bill, { amount, date, note });
 
   // Price change alert
   const diff = Math.abs(amount - bill.amount);
@@ -236,19 +222,9 @@ function saveBillPayment(billId) {
 }
 
 function undoBillPayment() {
-  if (!_lastPaymentUndo) return;
-  const { txId, debtId, debtDelta } = _lastPaymentUndo;
-  _lastPaymentUndo = null;
-
-  AppData.ledger = AppData.ledger.filter((e) => e.id !== txId);
-
-  if (debtId && debtDelta > 0) {
-    AppData.debts = AppData.debts.map((d) =>
-      d.id === debtId ? { ...d, balance: d.balance + debtDelta } : d
-    );
-  }
-
-  saveAppData();
+  if (!_lastPaymentId) return;
+  undoTransaction(_lastPaymentId);
+  _lastPaymentId = null;
   hideModal();
 }
 
@@ -497,16 +473,12 @@ function addFunds(id) {
   if (!amount || amount <= 0) { alert('Enter a valid amount.'); return; }
   const goal = AppData.goals.find((g) => g.id === id);
   if (!goal) return;
-  AppData.goals = AppData.goals.map((g) => {
-    if (g.id !== id) return g;
-    const remaining = Math.max(0, g.target - g.saved);
-    if (remaining > 0 && amount > remaining) {
-      alert(`Only ${fmt(remaining)} left to reach the goal — adding that amount instead of ${fmt(amount)}.`);
-      return { ...g, saved: g.target };
-    }
-    return { ...g, saved: Math.min(g.target, g.saved + amount) };
-  });
-  logTransaction({ type: 'goal', name: `${goal.name} — contribution`, amount, date: todayISO(), category: 'Savings', accountId, note: 'goal contribution' });
+  const remaining = goal.target > 0 ? Math.max(0, goal.target - goal.saved) : Infinity;
+  if (remaining === 0) { alert('This goal is already fully funded.'); return; }
+  const added = Math.min(amount, remaining);
+  if (added < amount) alert(`Only ${fmt(added)} left to reach the goal — adding that amount instead of ${fmt(amount)}.`);
+  AppData.goals = AppData.goals.map((g) => g.id === id ? { ...g, saved: g.saved + added } : g);
+  logTransaction({ type: 'goal', name: `${goal.name} — contribution`, amount: added, date: todayISO(), category: 'Savings', accountId, goalId: id, note: 'goal contribution' });
   hideModal();
 }
 
@@ -692,10 +664,9 @@ function showSyncModal() {
   const code = btoa(unescape(encodeURIComponent(JSON.stringify(AppData))));
   showModal('Sync Between Phones', `
     <div class="info-panel info-panel--green">
-      <strong>To sync with another phone:</strong><br>
-      1. Tap <strong>Copy Code</strong> and send via iMessage<br>
-      2. Open app on other phone → Home → Sync Phones<br>
-      3. Paste the code and tap <strong>Import</strong>
+      <strong>Phones sync on their own.</strong><br>
+      Open this same web address on each phone and enter your family's access code.
+      The code below is only for backup, or for moving a budget by hand.
     </div>
     <div>
       <div class="code-export">
@@ -742,16 +713,7 @@ function confirmResetData() {
     return;
   }
 
-  AppData = {
-    accounts: DEFAULT_ACCOUNTS.map((a) => ({ ...a })),
-    bills:    DEFAULT_BILLS.map((b)    => ({ ...b })),
-    income:   DEFAULT_INCOME.map((i)   => ({ ...i })),
-    goals:    DEFAULT_GOALS.map((g)    => ({ ...g })),
-    debts:    DEFAULT_DEBTS.map((d)    => ({ ...d })),
-    ledger:   [],
-  };
-
-  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  AppData = defaultAppData();
   saveAppData();
   hideModal();
   render();
@@ -779,8 +741,7 @@ function importData() {
   try {
     const imp = JSON.parse(decodeURIComponent(escape(atob(raw))));
     if (!imp.bills || !imp.income || !imp.goals || !imp.debts) throw new Error('Invalid');
-    AppData = imp;
-    _migrate();
+    AppData = migrateAppData(imp);
     saveAppData(); hideModal();
     alert('✅ Data imported successfully!');
   } catch { alert('❌ Invalid code. Make sure you copied the full code.'); }
@@ -811,7 +772,7 @@ function saveApiToken() {
   if (!token) { alert('Please enter an access code.'); return; }
   localStorage.setItem('family-budget-api-token', token);
   hideModal();
-  loadAppData().then(() => render());
+  syncNow().then((result) => { if (result === 'auth') alert('That access code was not accepted.'); render(); });
 }
 
 function clearApiToken() {
@@ -832,7 +793,7 @@ function showUndoToast(transactionId, label) {
   const timer = setTimeout(() => toast.remove(), 5000);
   requestAnimationFrame(() => toast.classList.add('undo-toast--visible'));
   document.getElementById('undo-toast-btn').addEventListener('click', () => {
-    clearTimeout(timer); toast.remove(); deleteTransaction(transactionId); render();
+    clearTimeout(timer); toast.remove(); undoTransaction(transactionId); render();
   });
 }
 
@@ -841,15 +802,7 @@ function showUndoToast(transactionId, label) {
 function quickPayBill(billId) {
   const bill = AppData.bills.find((b) => b.id === billId);
   if (!bill) return;
-  const id = logTransaction({ type: 'bill', name: bill.name, amount: bill.amount, date: todayISO(), category: bill.cat, accountId: bill.accountId, billId: bill.id, note: '' });
-  if (bill.debtId) {
-    AppData.debts = AppData.debts.map((d) => {
-      if (d.id !== bill.debtId) return d;
-      const mi = d.rate > 0 ? d.balance * (d.rate / 100) / 12 : 0;
-      return { ...d, balance: Math.max(0, d.balance - Math.max(0, bill.amount - mi)) };
-    });
-    saveAppData();
-  }
+  const id = recordBillPayment(bill, { amount: bill.amount, date: todayISO() });
   showUndoToast(id, `Paid ${bill.name}`);
 }
 
@@ -886,18 +839,18 @@ function showAccountBreakdownModal(accountId) {
   if (!acc) return;
   const opening  = acc.openingBalance || 0;
   const entries  = AppData.ledger.filter((e) => e.accountId === accountId);
-  const income   = entries.filter((e) => e.type === 'income').reduce((s, e) => s + e.amount, 0);
+  const income   = entries.filter((e) => e.type === 'income' || e.type === 'transfer-in').reduce((s, e) => s + e.amount, 0);
   const outgoing = entries.filter((e) => e.type !== 'income' && e.type !== 'transfer-in').reduce((s, e) => s + e.amount, 0);
   const balance  = realBalance(accountId);
-  const unpaid   = AppData.bills.filter((b) => b.accountId === accountId && getBillStatus(b) !== 'paid');
+  const unpaid   = unpaidBills(accountId);
   const safe     = safeToSpend(accountId);
   const billLines = unpaid.length
-    ? unpaid.sort((a, b) => a.day - b.day).map((b) => `<div class="breakdown-row"><span class="breakdown-row__name">${esc(b.name)} <span class="breakdown-row__due">due ${ord(b.day)}</span></span><span class="breakdown-row__amt">−${fmt(b.amount)}</span></div>`).join('')
+    ? unpaid.map(({ bill: b, due }) => `<div class="breakdown-row"><span class="breakdown-row__name">${esc(b.name)} <span class="breakdown-row__due">due ${shortDate(due.date)}</span></span><span class="breakdown-row__amt">−${fmt(b.amount)}</span></div>`).join('')
     : '<p class="breakdown-row breakdown-row--none">No unpaid bills this cycle 🎉</p>';
   showModal(`${acc.name} — Breakdown`, `
     <div class="breakdown-section">
       ${opening ? `<div class="breakdown-row"><span class="breakdown-row__name">Opening balance</span><span class="breakdown-row__amt">${fmt(opening)}</span></div>` : ''}
-      <div class="breakdown-row breakdown-row--income"><span class="breakdown-row__name">+ Income received</span><span class="breakdown-row__amt">${fmt(income)}</span></div>
+      <div class="breakdown-row breakdown-row--income"><span class="breakdown-row__name">+ Income &amp; transfers in</span><span class="breakdown-row__amt">${fmt(income)}</span></div>
       <div class="breakdown-row breakdown-row--out"><span class="breakdown-row__name">− Payments &amp; expenses</span><span class="breakdown-row__amt">${fmt(outgoing)}</span></div>
       <div class="breakdown-row breakdown-row--total"><span class="breakdown-row__name"><strong>Current balance</strong></span><span class="breakdown-row__amt"><strong>${fmt(balance)}</strong></span></div>
     </div>
@@ -1097,7 +1050,7 @@ function exportLedgerCsv() {
       e.type,
       `"${(e.name     || '').replace(/"/g, '""')}"`,
       e.category || '',
-      (e.type === 'income' ? e.amount : -e.amount).toFixed(2),
+      signedAmount(e).toFixed(2),
       `"${(acc ? acc.name : '').replace(/"/g, '""')}"`,
       `"${(e.note     || '').replace(/"/g, '""')}"`,
     ].join(',');
@@ -1213,13 +1166,8 @@ function checkBillNotifications() {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   const today    = todayISO();
   const notified = JSON.parse(localStorage.getItem('bill-notifs') || '{}');
-  const now      = new Date();
 
-  AppData.bills.forEach((b) => {
-    if (getBillStatus(b) === 'paid') return;
-    const dueDate  = new Date(now.getFullYear(), now.getMonth(), b.day);
-    const daysLeft = Math.round((dueDate - now) / 86400000);
-    if (daysLeft < 0 || daysLeft > 3) return;
+  billsDueSoon().forEach(({ bill: b, daysLeft }) => {
     if (notified[b.id] === today) return;
     new Notification(`Bill Due ${daysLeft === 0 ? 'Today' : `in ${daysLeft} day${daysLeft !== 1 ? 's' : ''}`}: ${b.name}`, {
       body: `${fmt(b.amount)} due on the ${ord(b.day)}`,

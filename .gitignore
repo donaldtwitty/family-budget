@@ -30,3 +30,6 @@ logs/
 
 # ── Spring Boot ────────────────────────────────────────────
 spring-shell.log
+
+# Maven download made by mvnw
+.mvn/wrapper/dist/

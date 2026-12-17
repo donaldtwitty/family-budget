@@ -83,11 +83,23 @@ class BudgetIntegrationTest {
         String updated = "{\"bills\":[{\"id\":\"b1\"}],\"income\":[],\"goals\":[],"
                        + "\"debts\":[],\"spending\":[],\"paid\":{}}";
 
-        putPayload(PAYLOAD);
-        putPayload(updated);
+        String revision = putPayload(PAYLOAD).getHeaders().getFirst("X-Budget-Revision");
+        assertThat(putPayload(updated, revision).getStatusCode()).isEqualTo(HttpStatus.OK);
 
         assertThat(repo.count()).isEqualTo(1);
         assertThat(repo.findByHouseholdId("default").get().getData()).isEqualTo(updated);
+    }
+
+    @Test
+    @DisplayName("A second device that never saw the first save cannot overwrite it")
+    void staleSave_returns409AndKeepsFirstSave() {
+        putPayload(PAYLOAD);
+
+        ResponseEntity<String> stale = putPayload("{\"bills\":[{\"id\":\"lost\"}]}");
+
+        assertThat(stale.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(stale.getBody()).isEqualTo(PAYLOAD);
+        assertThat(repo.findByHouseholdId("default").get().getData()).isEqualTo(PAYLOAD);
     }
 
     // ── Error cases ───────────────────────────────────────────────────────────
@@ -106,7 +118,12 @@ class BudgetIntegrationTest {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private ResponseEntity<String> putPayload(String json) {
+        return putPayload(json, "none");
+    }
+
+    private ResponseEntity<String> putPayload(String json, String revision) {
         HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Budget-Revision", revision);
         headers.setContentType(MediaType.APPLICATION_JSON);
         return rest.exchange("/api/data", HttpMethod.PUT, new HttpEntity<>(json, headers), String.class);
     }

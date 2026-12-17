@@ -137,7 +137,7 @@ async function _submitMessage() {
 async function _callClaude() {
   const response = await fetch(AI_PROXY_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: _authHeaders(),
     body: JSON.stringify({
       model:      CHAT_MODEL,
       max_tokens: 1024,

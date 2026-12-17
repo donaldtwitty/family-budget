@@ -7,6 +7,7 @@
 
 const STORAGE_KEY     = 'family-budget-v5';
 const API_TOKEN_KEY   = 'family-budget-api-token';
+const AI_PROXY_URL    = '/api/ai/proxy';
 
 /** @type {object} Live application data */
 let AppData = {};
@@ -26,150 +27,79 @@ function _authHeaders(extra) {
 
 /* ── Load / Save ─────────────────────────────────────────── */
 
-/**
- * Loads AppData from the server (source of truth for cross-device sync),
- * falling back to localStorage if the server is unreachable, then defaults.
- * Returns a Promise so the caller can await before first render.
- */
-async function loadAppData() {
-  // Server is authoritative — always fetch so all devices stay in sync
-  try {
-    const res = await fetch('/api/data', { headers: _authHeaders() });
-    if (res.status === 401) {
-      // Auth required — will fall back to localStorage; user can set token via Sync modal
-      console.warn('Server requires access token — using localStorage until token is configured');
-    } else if (res.status === 200) {
-      const json = await res.text();
-      if (json && json.trim().length > 0) {
-        const serverData = JSON.parse(json);
-
-        // Conflict detection: if localStorage is newer, push it back up rather than overwrite
-        try {
-          const stored = localStorage.getItem(STORAGE_KEY);
-          if (stored) {
-            const localData = JSON.parse(stored);
-            const serverTime = serverData._savedAt || '';
-            const localTime  = localData._savedAt  || '';
-            if (localTime > serverTime) {
-              console.warn('Local data is newer than server — pushing local data to server');
-              AppData = localData;
-              _migrate();
-              fetch('/api/data', { method: 'PUT', headers: _authHeaders(), body: stored }).catch(() => {});
-              return;
-            }
-          }
-        } catch { /* ignore — proceed with server data */ }
-
-        AppData = serverData;
-        _migrate();
-        localStorage.setItem(STORAGE_KEY, json);
-        return;
-      }
-    }
-  } catch (err) {
-    console.warn('Server fetch failed, falling back to localStorage:', err);
-  }
-
-  // Server unavailable or empty — use localStorage as offline fallback
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      AppData = JSON.parse(stored);
-      _migrate();
-      return;
-    }
-  } catch (err) {
-    console.warn('localStorage load failed, using defaults:', err);
-  }
-
-  AppData = {
+/** A brand-new budget with placeholder names and zero amounts. */
+function defaultAppData() {
+  return migrateAppData({
     accounts: DEFAULT_ACCOUNTS.map((a) => ({ ...a })),
     bills:    DEFAULT_BILLS.map((b)    => ({ ...b })),
     income:   DEFAULT_INCOME.map((i)   => ({ ...i })),
     goals:    DEFAULT_GOALS.map((g)    => ({ ...g })),
     debts:    DEFAULT_DEBTS.map((d)    => ({ ...d })),
-    budgets:  {},
     ledger:   [],
-  };
+  });
 }
 
-/**
- * Migrates older AppData shapes to the current schema.
- * @private
- */
-function _migrate() {
-  // Add accounts array if missing (upgrade from pre-dual-account)
-  if (!Array.isArray(AppData.accounts)) {
-    AppData.accounts = DEFAULT_ACCOUNTS.map((a) => ({ ...a }));
+/** Loads this device's copy. The server's changes arrive through syncNow() in sync.js. */
+function loadAppData() {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    AppData = stored ? migrateAppData(JSON.parse(stored)) : defaultAppData();
+  } catch (err) {
+    console.warn('localStorage load failed, using defaults:', err);
+    AppData = defaultAppData();
   }
-  // Convert old paid:{} to empty ledger (data loss is unavoidable for old paid flags,
-  // but all financial amounts are preserved)
-  if (!Array.isArray(AppData.ledger)) {
-    AppData.ledger = [];
-  }
-  // Ensure all bills have required fields
-  AppData.bills = (AppData.bills || []).map((b) => ({
-    ...b,
-    accountId: b.accountId || AppData.accounts[0].id,
-    cat:       b.cat  || 'Other',
-    day:       parseInt(b.day, 10) || 1,
-  }));
-  // Ensure all income sources have an accountId
-  AppData.income = (AppData.income || []).map((i) => ({
-    ...i,
-    accountId: i.accountId || AppData.accounts[0].id,
-  }));
-  // Ensure all ledger entries have accountId
-  AppData.ledger = AppData.ledger.map((e) => ({
-    ...e,
-    accountId: e.accountId || AppData.accounts[0].id,
-  }));
-  if (!Array.isArray(AppData.goals))  AppData.goals  = [];
-  if (!Array.isArray(AppData.debts))  AppData.debts  = [];
-  if (!Array.isArray(AppData.income)) AppData.income = [];
-  if (!AppData.budgets || typeof AppData.budgets !== 'object' || Array.isArray(AppData.budgets)) {
-    AppData.budgets = {};
-  }
-  if (!Array.isArray(AppData.customCategories))     AppData.customCategories     = [];
-  if (!Array.isArray(AppData.customBillCategories)) AppData.customBillCategories = [];
-  if (typeof AppData.otherLabel !== 'string') AppData.otherLabel = '';
-  // Ensure all accounts have openingBalance
-  AppData.accounts = AppData.accounts.map((a) => ({ ...a, openingBalance: a.openingBalance ?? 0 }));
+  _loadBase();
+}
+
+/** Returns a copy of any older AppData shape, upgraded to the current schema. */
+function migrateAppData(old) {
+  const list     = (v) => (Array.isArray(v) ? v : []);
+  const accounts = (Array.isArray(old.accounts) && old.accounts.length ? old.accounts : DEFAULT_ACCOUNTS)
+    .map((a) => ({ ...a, openingBalance: a.openingBalance ?? 0 }));
+  const accountId = (x) => x.accountId || accounts[0].id;
+  return {
+    ...old,
+    accounts,
+    bills:  list(old.bills).map((b) => ({
+      ...b, accountId: accountId(b), cat: b.cat || 'Other', day: parseInt(b.day, 10) || 1,
+    })),
+    income: list(old.income).map((i) => ({ ...i, accountId: accountId(i) })),
+    ledger: list(old.ledger).map((e) => ({ ...e, accountId: accountId(e) })),
+    goals:  list(old.goals),
+    debts:  list(old.debts),
+    budgets: old.budgets && typeof old.budgets === 'object' && !Array.isArray(old.budgets) ? old.budgets : {},
+    customCategories:     list(old.customCategories),
+    customBillCategories: list(old.customBillCategories),
+    otherLabel: typeof old.otherLabel === 'string' ? old.otherLabel : '',
+  };
 }
 
 let _saveTimer = null;
 
-/**
- * Persists AppData to localStorage and syncs to server. Debounced 150ms.
- */
+/** Saves to this device immediately, then shares with the server a moment later. */
 function saveAppData() {
+  try {
+    _persistSync();
+  } catch (err) {
+    console.error('Save failed:', err);
+    _flashSave('err');
+  }
   clearTimeout(_saveTimer);
-  _saveTimer = setTimeout(() => {
-    AppData._savedAt = new Date().toISOString();
-    const json = JSON.stringify(AppData);
-    try {
-      localStorage.setItem(STORAGE_KEY, json);
-      _flashSave('ok');
-    } catch (err) {
-      console.error('Save failed:', err);
-      _flashSave('err');
-    }
-    fetch('/api/data', {
-      method: 'PUT',
-      headers: _authHeaders(),
-      body: json,
-    }).then((res) => {
-      if (res.status === 401) _flashSave('auth');
-    }).catch((err) => console.warn('Server sync failed:', err));
-  }, 150);
+  _saveTimer = setTimeout(syncNow, 150);
 }
 
-/** @param {'ok'|'err'|'auth'} type */
+/** @param {'ok'|'err'|'auth'|'locked'|'offline'} type */
 function _flashSave(type) {
   const el = document.getElementById('savemsg');
   if (!el) return;
-  const msgs = { ok: '✓ Saved', err: '⚠ Save failed', auth: '⚠ Sync needs access code' };
-  el.textContent = msgs[type] || '⚠ Save failed';
+  const msgs = {
+    ok:      '✓ Saved',
+    err:     '⚠ Save failed',
+    auth:    '⚠ Sync needs access code',
+    locked:  '⚠ Server is locked: access code not set up',
+    offline: 'Saved on this device, will sync later',
+  };
+  el.textContent = msgs[type];
   el.className   = `save-msg ${type === 'ok' ? 'ok' : 'err'}`;
   setTimeout(() => { el.textContent = ''; el.className = 'save-msg'; }, 3000);
 }
@@ -177,13 +107,10 @@ function _flashSave(type) {
 /* ── Ledger Mutations ────────────────────────────────────── */
 
 /**
- * Adds a transaction to the ledger and saves.
+ * Adds a transaction and returns the new entry's id.
  * @param {{ type: string, name: string, amount: number, date: string,
  *           category: string, accountId: string, billId?: string,
  *           incomeId?: string, note?: string }} entry
- */
-/**
- * Adds a transaction and returns the new entry's id.
  */
 function logTransaction(entry) {
   const id = uid();
@@ -199,51 +126,139 @@ function logTransaction(entry) {
   return id;
 }
 
-/**
- * Removes a ledger entry by id.
- * @param {string} id
- */
+/** Logs a bill payment, and pays down the linked debt if there is one. @returns {string} entry id */
+function recordBillPayment(bill, { amount, date, note = '' }) {
+  const entry = {
+    type: 'bill', name: bill.name, amount, date, category: bill.cat,
+    accountId: bill.accountId, billId: bill.id, note,
+  };
+  const due = unpaidDues(bill)[0];
+  // Remember which month this covers, unless it is clearly an older payment being back-filled
+  if (due && _daysBetween(_parseISO(date), due.date) <= 20) entry.period = due.period;
+
+  const debt = bill.debtId && AppData.debts.find((d) => d.id === bill.debtId);
+  if (debt) {
+    const interest  = debt.rate > 0 ? debt.balance * (debt.rate / 100) / 12 : 0;
+    const principal = Math.min(debt.balance, Math.max(0, amount - interest));
+    entry.debtId    = debt.id;
+    entry.debtDelta = principal;
+    AppData.debts   = AppData.debts.map((d) => d.id === debt.id ? { ...d, balance: d.balance - principal } : d);
+  }
+  return logTransaction(entry);
+}
+
+/** Copy of a budget with one entry removed and its effect on a debt or goal reversed. */
+function withoutTransaction(data, id) {
+  const entry = data.ledger.find((e) => e.id === id);
+  if (!entry) return data;
+  const out = { ...data, ledger: data.ledger.filter((e) => e.id !== id) };
+  if (entry.debtDelta) {
+    out.debts = data.debts.map((d) => d.id === entry.debtId ? { ...d, balance: d.balance + entry.debtDelta } : d);
+  }
+  if (entry.goalId) {
+    out.goals = data.goals.map((g) => g.id === entry.goalId ? { ...g, saved: Math.max(0, g.saved - entry.amount) } : g);
+  }
+  return out;
+}
+
+/** Removes an entry without asking (used by Undo). @param {string} id */
+function undoTransaction(id) {
+  AppData = withoutTransaction(AppData, id);
+  saveAppData();
+}
+
+/** Removes a ledger entry after confirmation. @param {string} id */
 function deleteTransaction(id) {
   if (!confirm('Delete this transaction? This cannot be undone.')) return;
-  AppData.ledger = AppData.ledger.filter((e) => e.id !== id);
-  saveAppData();
+  undoTransaction(id);
 }
 
 /* ── Bill Status ─────────────────────────────────────────── */
 
-/**
- * Determines the current status of a bill.
- * @param {{ id: string, day: number }} bill
- * @returns {'paid'|'pending'|'overdue'}
- */
-function getBillStatus(bill) {
-  const today    = new Date();
-  const todayDay = today.getDate();
-  const day      = parseInt(bill.day, 10);
-  if (!day || day < 1 || day > 31) return 'pending';
-  const cycleStart    = getCycleStart(day, today);
-  const cycleStartISO = cycleStart.toISOString().slice(0, 10);
-  const paid = AppData.ledger.some(
-    (e) => e.type === 'bill' && e.billId === bill.id && e.date >= cycleStartISO
-  );
-  if (paid) return 'paid';
-  if (todayDay >= bill.day) return 'overdue';
-  return 'pending';
+const UPCOMING_DAYS = 7; // show next month's bill this many days before it is due
+
+function _parseISO(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** Whole days from a to b. */
+function _daysBetween(a, b) { return Math.round((b - a) / 86400000); }
+
+/** A bill's due date `offset` months from the given date; day 31 falls on the last day of short months. */
+function _dueIn(bill, from, offset) {
+  const first = new Date(from.getFullYear(), from.getMonth() + offset, 1);
+  const y = first.getFullYear(), m = first.getMonth();
+  return {
+    period: `${y}-${String(m + 1).padStart(2, '0')}`,
+    date:   new Date(y, m, Math.min(Math.max(1, parseInt(bill.day, 10) || 1), new Date(y, m + 1, 0).getDate())),
+  };
 }
 
 /**
- * Returns all bills that are pending or overdue for a given account.
- * @param {string} accountId
- * @returns {Array}
+ * Months ("YYYY-MM") this bill has been paid for. Payments made in the app record their
+ * month; older and imported ones count toward the nearest due date.
+ * @returns {Set<string>}
  */
-function pendingBills(accountId) {
+function paidPeriods(bill) {
+  const payments = AppData.ledger.filter((e) => e.type === 'bill' && e.billId === bill.id);
+  const paid     = new Set(payments.filter((e) => e.period).map((e) => e.period));
+  payments.filter((e) => !e.period).sort((a, b) => a.date.localeCompare(b.date)).forEach((e) => {
+    const on   = _parseISO(e.date);
+    const dues = [-1, 0, 1].map((offset) => _dueIn(bill, on, offset));
+    let i = 0;
+    dues.forEach((due, n) => {
+      if (Math.abs(_daysBetween(on, due.date)) <= Math.abs(_daysBetween(on, dues[i].date))) i = n;
+    });
+    // That month is already covered and this came over a week later: it is the next month, paid early
+    if (paid.has(dues[i].period) && i < 2 && _daysBetween(dues[i].date, on) > 7) i++;
+    paid.add(dues[i].period);
+  });
+  return paid;
+}
+
+/**
+ * Due dates still waiting to be paid, oldest first: last month's if it was missed,
+ * this month's, and next month's once it is close.
+ * @returns {Array<{ period: string, date: Date, status: 'overdue'|'pending' }>}
+ */
+function unpaidDues(bill, now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const paid  = paidPeriods(bill);
+  const last  = _dueIn(bill, today, -1), next = _dueIn(bill, today, 1);
+  const dues  = [_dueIn(bill, today, 0)];
+  // Only call last month missed if the bill was being tracked just before that
+  if ([-2, -3, -4].some((offset) => paid.has(_dueIn(bill, today, offset).period))) dues.unshift(last);
+  if (_daysBetween(today, next.date) <= UPCOMING_DAYS) dues.push(next);
+  return dues
+    .filter((due) => !paid.has(due.period))
+    .map((due) => ({ ...due, status: due.date < today ? 'overdue' : 'pending' }));
+}
+
+/** @returns {'paid'|'pending'|'overdue'} */
+function getBillStatus(bill) {
+  return unpaidDues(bill)[0]?.status || 'paid';
+}
+
+/** Every unpaid bill with its next due date, soonest first. @param {string} [accountId] */
+function unpaidBills(accountId) {
   return AppData.bills
-    .filter((b) => b.accountId === accountId)
-    .filter((b) => {
-      const status = getBillStatus(b);
-      return status === 'pending' || status === 'overdue';
-    })
-    .sort((a, b) => a.day - b.day);
+    .filter((b) => !accountId || b.accountId === accountId)
+    .map((bill) => ({ bill, due: unpaidDues(bill)[0] }))
+    .filter(({ due }) => due)
+    .sort((a, b) => a.due.date - b.due.date);
+}
+
+/** @param {string} accountId @returns {Array} */
+function pendingBills(accountId) { return unpaidBills(accountId).map(({ bill }) => bill); }
+
+/** Unpaid bills due today or within the next 3 days. */
+function billsDueSoon() {
+  const now   = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return AppData.bills.flatMap((bill) => unpaidDues(bill, now)
+    .map((due) => ({ bill, due, daysLeft: _daysBetween(today, due.date) }))
+    .filter(({ daysLeft }) => daysLeft >= 0 && daysLeft <= 3));
 }
 
 /* ── Balance Calculations ────────────────────────────────── */
@@ -259,9 +274,12 @@ function realBalance(accountId) {
   const opening = (acc && acc.openingBalance) ? Number(acc.openingBalance) : 0;
   return opening + AppData.ledger
     .filter((e) => e.accountId === accountId)
-    .reduce((sum, e) =>
-      (e.type === 'income' || e.type === 'transfer-in') ? sum + e.amount : sum - e.amount
-    , 0);
+    .reduce((sum, e) => sum + signedAmount(e), 0);
+}
+
+/** An entry's effect on its account: money in is positive, money out is negative. */
+function signedAmount(e) {
+  return e.type === 'income' || e.type === 'transfer-in' ? e.amount : -e.amount;
 }
 
 /**
@@ -287,21 +305,16 @@ function safeToSpend(accountId) {
 
   const deductions = AppData.bills
     .filter((b) => b.accountId === accountId)
-    .filter((b) => {
-      const status = getBillStatus(b);
-      if (status === 'paid')    return false; // already paid — don't deduct
-      if (status === 'overdue') return true;  // past due — always deduct
-
-      // PENDING bill: only deduct if the paycheck that covers it has arrived
-      if (!accIncome.length) return true; // no income configured → original behaviour
+    .reduce((sum, b) => sum + b.amount * unpaidDues(b).filter((due) => {
+      if (due.status === 'overdue') return true; // past due — always deduct
 
       // Covering income = income source with the largest expected day ≤ bill's day
       const covering = [...accIncome].reverse().find((i) => (i.day || 0) <= b.day);
-      if (!covering) return true; // bill is before any pay day (prior-period bill) → deduct
+      if (!covering) return true; // no pay day comes first this month → deduct
 
-      return incomeReceivedThisMonth(covering.id).length > 0;
-    })
-    .reduce((sum, b) => sum + b.amount, 0);
+      // PENDING bill: only deduct if the paycheck that covers it has arrived
+      return incomeReceivedInMonth(covering.id, due.period).length > 0;
+    }).length, 0);
 
   return balance - deductions;
 }
@@ -328,14 +341,10 @@ function getRunningBalances() {
     (a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)
   );
   const running = {};
-  AppData.accounts.forEach((acc) => { running[acc.id] = 0; });
+  AppData.accounts.forEach((acc) => { running[acc.id] = Number(acc.openingBalance) || 0; });
 
   const result = sorted.map((e) => {
-    if (e.type === 'income') {
-      running[e.accountId] = (running[e.accountId] || 0) + e.amount;
-    } else {
-      running[e.accountId] = (running[e.accountId] || 0) - e.amount;
-    }
+    running[e.accountId] = (running[e.accountId] || 0) + signedAmount(e);
     return { ...e, runningBalance: { ...running } };
   });
 
@@ -440,15 +449,8 @@ function savingsRate(mk) {
   return clamp(((inc - thisMonthOutgoingTotal(mk)) / inc) * 100, 0, 100);
 }
 
-/** Count of pending bills due within the next 3 days. @returns {number} */
-function billsDueSoonCount() {
-  const todayDay = new Date().getDate();
-  return AppData.bills.filter((b) => {
-    if (getBillStatus(b) !== 'pending') return false;
-    const d = b.day - todayDay;
-    return d >= 0 && d <= 3;
-  }).length;
-}
+/** @returns {number} */
+function billsDueSoonCount() { return billsDueSoon().length; }
 
 /** Consecutive days (backwards from today/yesterday) with at least one expense. @returns {number} */
 function spendingStreakDays() {

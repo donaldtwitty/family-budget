@@ -52,6 +52,13 @@ public class AppDataEntity {
     @Column(name = "data", nullable = false)
     private String data;
 
+    /**
+     * Changes on every save. A client must send the revision it last saw, so it can
+     * never overwrite changes it has not merged. Null on rows saved by older versions.
+     */
+    @Column(name = "revision", length = 36)
+    private String revision;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 

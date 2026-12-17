@@ -395,6 +395,9 @@ button { font-family: var(--font-body); cursor: pointer; }
   border-top: 1px solid var(--bg-subtle);
 }
 
+/* Balances sit on their own line under the transaction */
+.ledger-row:has(.register-balances) { flex-wrap: wrap; }
+.register-balances { flex: 0 0 100%; }
 .register-bal { flex: 1; }
 .register-bal__label { font-size: 9px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .4px; }
 .register-bal__val   { font-size: 12px; font-weight: 700; color: var(--text-secondary); }

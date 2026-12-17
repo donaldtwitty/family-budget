@@ -1,8 +1,14 @@
 package com.familybudget.config;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -10,35 +16,43 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+import java.io.IOException;
+
 /**
  * Security configuration.
  *
- * This is a single-household app served to trusted family members.
- * CSRF is disabled for the REST API (stateless JSON endpoints).
+ * This is a single-household app: everyone in the family shares one access code,
+ * set with the BUDGET_API_TOKEN environment variable and entered once per device.
+ * CSRF is disabled because the API uses that header, never cookies.
  *
- * ── Hardening checklist for production ──────────────────────
- *  1. Set a strong SESSION_SECRET / SPRING_SECURITY_* env vars on Railway.
- *  2. Consider adding HTTP Basic or Bearer-token auth if the app will be
- *     exposed to the public internet.
- *  3. Enable HTTPS redirect (Railway provides this via its edge proxy).
- * ────────────────────────────────────────────────────────────
+ * Local dev with no code set is open. In production a missing or short code
+ * locks the API (503) instead of leaving the family's finances public.
  */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
-    @Value("${budget.api.token:}")
-    private String apiToken;
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
+    static final int MIN_TOKEN_LENGTH = 16;
 
-    @Bean
-    public ApiTokenFilter apiTokenFilter() {
-        return new ApiTokenFilter(apiToken);
+    private final String apiToken;
+    private final boolean open;
+    private final boolean locked;
+
+    public SecurityConfig(@Value("${budget.api.token:}") String apiToken, Environment env) {
+        boolean prod = env.acceptsProfiles(Profiles.of("prod"));
+        this.apiToken = apiToken.trim();
+        this.open     = !prod && this.apiToken.isEmpty();
+        this.locked   = prod && this.apiToken.length() < MIN_TOKEN_LENGTH;
+        if (locked) {
+            log.error("API is LOCKED: set BUDGET_API_TOKEN to a code of at least {} characters", MIN_TOKEN_LENGTH);
+        }
     }
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-            .addFilterBefore(apiTokenFilter(), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new ApiTokenFilter(locked ? "" : apiToken, open), UsernamePasswordAuthenticationFilter.class)
             // Disable CSRF for stateless REST API
             .csrf(AbstractHttpConfigurer::disable)
 
@@ -50,8 +64,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Health probe — always public
                 .requestMatchers("/api/health").permitAll()
-                // REST data endpoints — public (add auth here if needed)
-                .requestMatchers("/api/**").permitAll()
+                // Everything else under /api needs the household access code
+                .requestMatchers("/api/**").authenticated()
                 // Static front-end assets
                 .requestMatchers(
                     "/", "/index.html",
@@ -67,6 +81,8 @@ public class SecurityConfig {
                 .anyRequest().denyAll()
             )
 
+            .exceptionHandling(ex -> ex.authenticationEntryPoint((req, res, e) -> reject(req, res)))
+
             // H2 console uses <iframe> internally — disable frame options only
             // for the h2-console path so the rest of the app is still protected.
             .headers(headers -> headers
@@ -78,5 +94,17 @@ public class SecurityConfig {
             .httpBasic(AbstractHttpConfigurer::disable);
 
         return http.build();
+    }
+
+    private void reject(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (!request.getRequestURI().startsWith("/api/")) {
+            response.sendError(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+        response.setStatus(locked ? HttpServletResponse.SC_SERVICE_UNAVAILABLE : HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json");
+        response.getWriter().write(locked
+            ? "{\"error\":{\"message\":\"Server is locked until BUDGET_API_TOKEN is set\"}}"
+            : "{\"error\":{\"message\":\"Access code required\"}}");
     }
 }

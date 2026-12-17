@@ -2,6 +2,8 @@ package com.familybudget.controller;
 
 import com.familybudget.config.SecurityConfig;
 import com.familybudget.service.BudgetService;
+import com.familybudget.service.BudgetService.SaveResult;
+import com.familybudget.service.BudgetService.Snapshot;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,7 +48,7 @@ class BudgetControllerTest {
     @DisplayName("GET /api/data returns 200 with JSON when data exists")
     void getData_returnsStoredJson() throws Exception {
         String payload = "{\"bills\":[],\"income\":[],\"goals\":[],\"debts\":[],\"spending\":[],\"paid\":{}}";
-        when(budgetService.loadData()).thenReturn(payload);
+        when(budgetService.load()).thenReturn(new Snapshot(payload, "r1"));
 
         mockMvc.perform(get("/api/data").accept(MediaType.APPLICATION_JSON))
                .andExpect(status().isOk())
@@ -56,7 +58,7 @@ class BudgetControllerTest {
     @Test
     @DisplayName("GET /api/data returns 204 when no data exists yet (first launch)")
     void getData_returns204WhenEmpty() throws Exception {
-        when(budgetService.loadData()).thenReturn(null);
+        when(budgetService.load()).thenReturn(new Snapshot(null, "none"));
 
         mockMvc.perform(get("/api/data").accept(MediaType.APPLICATION_JSON))
                .andExpect(status().isNoContent());
@@ -68,24 +70,27 @@ class BudgetControllerTest {
     @DisplayName("PUT /api/data returns 200 and delegates to service")
     void saveData_returns200() throws Exception {
         String payload = "{\"bills\":[],\"income\":[],\"goals\":[],\"debts\":[],\"spending\":[],\"paid\":{}}";
-        doNothing().when(budgetService).saveData(payload);
+        when(budgetService.save(payload, "r1")).thenReturn(new SaveResult(true, new Snapshot(payload, "r2")));
 
         mockMvc.perform(put("/api/data")
+                   .header("X-Budget-Revision", "r1")
                    .contentType(MediaType.APPLICATION_JSON)
                    .content(payload))
                .andExpect(status().isOk())
+               .andExpect(header().string("X-Budget-Revision", "r2"))
                .andExpect(jsonPath("$.status").value("saved"));
 
-        verify(budgetService, times(1)).saveData(payload);
+        verify(budgetService, times(1)).save(payload, "r1");
     }
 
     @Test
     @DisplayName("PUT /api/data with blank body returns 400")
     void saveData_blankBody_returns400() throws Exception {
         doThrow(new IllegalArgumentException("AppData payload must not be empty"))
-            .when(budgetService).saveData(anyString());
+            .when(budgetService).save(anyString(), anyString());
 
         mockMvc.perform(put("/api/data")
+                   .header("X-Budget-Revision", "r1")
                    .contentType(MediaType.APPLICATION_JSON)
                    .content("{}"))
                .andExpect(status().isBadRequest());
@@ -95,9 +100,10 @@ class BudgetControllerTest {
     @DisplayName("PUT /api/data error response has correct JSON shape: timestamp, status, error, message")
     void saveData_errorResponseBodyHasCorrectShape() throws Exception {
         doThrow(new IllegalArgumentException("AppData payload must not be empty"))
-            .when(budgetService).saveData(anyString());
+            .when(budgetService).save(anyString(), anyString());
 
         mockMvc.perform(put("/api/data")
+                   .header("X-Budget-Revision", "r1")
                    .contentType(MediaType.APPLICATION_JSON)
                    .content("{}"))
                .andExpect(status().isBadRequest())
@@ -128,7 +134,7 @@ class BudgetControllerTest {
     @Test
     @DisplayName("GET /api/data returns 500 when service throws an unexpected exception")
     void getData_serviceThrowsRuntimeException_returns500() throws Exception {
-        when(budgetService.loadData()).thenThrow(new RuntimeException("DB connection lost"));
+        when(budgetService.load()).thenThrow(new RuntimeException("DB connection lost"));
 
         mockMvc.perform(get("/api/data").accept(MediaType.APPLICATION_JSON))
                .andExpect(status().isInternalServerError())
@@ -141,5 +147,26 @@ class BudgetControllerTest {
     void requestToUnknownPath_returns403() throws Exception {
         mockMvc.perform(get("/some/path/not/in/security/rules"))
                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("PUT /api/data from an out-of-date device returns 409 with the current document")
+    void saveData_staleRevision_returns409() throws Exception {
+        when(budgetService.save("{}", "old"))
+            .thenReturn(new SaveResult(false, new Snapshot("{\"bills\":[1]}", "new")));
+
+        mockMvc.perform(put("/api/data").header("X-Budget-Revision", "old")
+                   .contentType(MediaType.APPLICATION_JSON).content("{}"))
+               .andExpect(status().isConflict())
+               .andExpect(header().string("X-Budget-Revision", "new"))
+               .andExpect(content().json("{\"bills\":[1]}"));
+    }
+
+    @Test
+    @DisplayName("PUT /api/data without a revision is refused and writes nothing")
+    void saveData_noRevision_returns428() throws Exception {
+        mockMvc.perform(put("/api/data").contentType(MediaType.APPLICATION_JSON).content("{}"))
+               .andExpect(status().isPreconditionRequired());
+        verifyNoInteractions(budgetService);
     }
 }

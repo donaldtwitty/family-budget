@@ -111,6 +111,11 @@ function friendlyDate(dateStr) {
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
+/** Short date such as "Dec 19". @param {Date} d @returns {string} */
+function shortDate(d) {
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 /**
  * Returns the emoji for a spending category name (built-in or custom).
  * @param {string} name
@@ -153,26 +158,6 @@ function calcPayoff(debt, fromDate) {
   const dt = new Date(fromDate);
   dt.setMonth(dt.getMonth() + months);
   return `Est. payoff: ${dt.toLocaleString('en-US', { month: 'short', year: 'numeric' })} (${months} mo)`;
-}
-
-/**
- * Returns the billing cycle start date for a bill.
- * If today >= bill.day this month, cycle started this month.
- * Otherwise cycle started last month.
- * @param {number} dueDay - 1-31
- * @param {Date}   fromDate
- * @returns {Date}
- */
-function getCycleStart(dueDay, fromDate) {
-  const day   = Math.max(1, Math.min(31, parseInt(dueDay, 10) || 1));
-  const d     = new Date(fromDate);
-  const today = d.getDate();
-  if (today >= day) {
-    return new Date(d.getFullYear(), d.getMonth(), day);
-  }
-  const prev    = new Date(d.getFullYear(), d.getMonth() - 1, 1);
-  const lastDay = new Date(d.getFullYear(), d.getMonth(), 0).getDate();
-  return new Date(prev.getFullYear(), prev.getMonth(), Math.min(day, lastDay));
 }
 
 /* ── SVG Icon strings ─────────────────────────────────────── */

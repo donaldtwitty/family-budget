@@ -15,9 +15,10 @@ function updateHeader() {
   const container = document.getElementById('account-cards');
   if (!container) return;
 
-  // Rebuild cards when account count changes or a card is missing
-  const renderedCount = container.querySelectorAll('.acc-card[id^="acc-card-"]').length;
-  if (renderedCount !== AppData.accounts.length) {
+  // Rebuild cards when an account is added, removed or renamed here or on another phone
+  const signature = JSON.stringify(AppData.accounts.map((a) => [a.id, a.name]));
+  if (container.dataset.signature !== signature) {
+    container.dataset.signature = signature;
     container.innerHTML = AppData.accounts.map((acc) => `
       <div class="acc-card" id="acc-card-${esc(acc.id)}" data-acc-id="${esc(acc.id)}">
         <div class="acc-card__header">
@@ -89,6 +90,7 @@ function renderProgressBar(pct, style, fill) {
  */
 function renderBillRow(bill, status, showEdit) {
   const acc      = AppData.accounts.find((a) => a.id === bill.accountId) || AppData.accounts[0];
+  const due      = unpaidDues(bill)[0];
   const editBtns = showEdit ? `
     <div class="edit-btns">
       <button class="icon-btn icon-btn--hist" data-action="show-bill-history" data-id="${esc(bill.id)}" title="Payment history">📋</button>
@@ -112,7 +114,7 @@ function renderBillRow(bill, status, showEdit) {
         </div>
         <div class="bill-meta">
           <span class="cat-badge ${catClass(bill.cat)}">${esc(bill.cat || 'Other')}</span>
-          <span class="due-text">Due ${ord(bill.day)}</span>
+          <span class="due-text">Due ${due ? shortDate(due.date) : ord(bill.day)}</span>
           <span class="acc-tag" data-acc-id="${esc(acc.id)}">${esc(acc.name)}</span>
         </div>
       </div>
@@ -170,9 +172,7 @@ function renderLedgerRow(entry, showBalance) {
 
 /** @param {boolean} showIncome @returns {string} */
 function renderHome(showIncome) {
-  const allPending = AppData.bills
-    .filter((b) => { const s = getBillStatus(b); return s === 'pending' || s === 'overdue'; })
-    .sort((a, b) => a.day - b.day);
+  const allPending = pendingBills();
 
   const pendingRows = allPending.length
     ? allPending.map((b) => renderBillRow(b, getBillStatus(b), false)).join('')

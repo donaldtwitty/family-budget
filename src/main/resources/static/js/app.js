@@ -528,7 +528,7 @@ document.addEventListener('touchend', (e) => {
 /* ── Boot ────────────────────────────────────────────────── */
 (async function init() {
   _initDarkMode();
-  await loadAppData();
+  loadAppData();
   // Sync nav highlight with the restored tab before first render
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     const active = btn.dataset.tab === currentTab;
@@ -538,5 +538,7 @@ document.addEventListener('touchend', (e) => {
   render();
   registerServiceWorker();
   initPinLock();
+  await syncNow();
   checkBillNotifications();
+  startAutoSync();
 }());

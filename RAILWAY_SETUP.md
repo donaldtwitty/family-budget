@@ -119,6 +119,8 @@ In **your Spring Boot service → Variables**, add:
 | Variable | Value |
 |----------|-------|
 | `SPRING_PROFILES_ACTIVE` | `prod` |
+| `BUDGET_API_TOKEN` | Your family's access code: random, at least 16 characters. Each phone asks for it once. **Without it the app stays locked.** |
+| `ANTHROPIC_API_KEY` | *(optional)* Turns on the budget assistant and bank CSV import |
 | `PORT` | `8080` *(Railway sets this automatically — you can skip it)* |
 
 > `DATABASE_URL` is injected automatically by the PostgreSQL plugin.
@@ -141,7 +143,7 @@ Started FamilyBudgetApplication in X.XXX seconds
 
 ### Step 6 — Open the App
 
-Railway assigns a public URL like `https://family-budget-app-production.up.railway.app`.
+Railway assigns a public URL. Find yours under **Settings → Networking**.
 
 Click it — your app is live. Both phones can now open the same URL and all
 data syncs through the database automatically.
@@ -155,11 +157,14 @@ data syncs through the database automatically.
 ./mvnw spring-boot:run
 ```
 
-Open `http://localhost:8080` — the full app runs locally.
+Open `http://localhost:8082` — the full app runs locally.
 
-H2 console available at `http://localhost:8080/h2-console`
+H2 console available at `http://localhost:8082/h2-console`
 - JDBC URL: `jdbc:h2:mem:familybudget`
 - User: `sa`, Password: *(empty)*
+
+If you get an error, run this command: 
+`Get-NetTCPConnection -LocalPort 8082 -State Listen | Select-Object -ExpandProperty OwningProcess | ForEach-Object { Stop-Process -Id $_ -Force }`
 
 ---
 
@@ -171,18 +176,21 @@ Phone A  ──PUT /api/data──►  PostgreSQL (Railway)  ◄──GET /api/d
                               (single source of truth)
 ```
 
-1. **On load**: `state.js` calls `GET /api/data` → populates `AppData`
-2. **On any change**: `saveAppData()` writes to `localStorage` immediately
-   (instant UI feedback), then fires `PUT /api/data` 300 ms later
-3. **Offline fallback**: if the server is unreachable, data is safe in
-   `localStorage` and syncs on the next successful save
+1. **On any change**: the phone saves to its own storage right away, then sends the
+   change to the server a moment later
+2. **Staying current**: an open app checks for the other phone's changes every 20 seconds,
+   and whenever you come back to it
+3. **No overwriting**: every save says which version it started from. If the other phone
+   saved first, the server refuses with `409`, and `sync.js` combines both sets of changes
+4. **Offline**: changes wait on the phone and sync when the connection returns
+
+Run the browser-side tests with `node --test src/test/js/budget.test.js`.
 
 ---
 
 ## Production Hardening Checklist
 
-- [ ] Add HTTP Basic or JWT auth to `/api/**` if the URL is shared publicly
-      (edit `SecurityConfig.java`)
+- [ ] Set `BUDGET_API_TOKEN` (see Step 4)
 - [ ] Enable Railway's **Private Networking** to keep the DB off the public internet
 - [ ] Set up Railway's **Usage Limits** to avoid unexpected charges
 - [ ] Add a custom domain via **Settings → Domains**

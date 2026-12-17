@@ -3,7 +3,7 @@
  * Caches all app shell files on install; serves from cache first.
  */
 
-const CACHE_NAME = 'family-budget-v18';
+const CACHE_NAME = 'family-budget-v19';
 
 const ASSETS = [
   './',
@@ -14,6 +14,7 @@ const ASSETS = [
   './js/data.js',
   './js/utils.js',
   './js/state.js',
+  './js/sync.js',
   './js/render.js',
   './js/modals.js',
   './js/receipt.js',
@@ -26,7 +27,10 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(
+      // 'reload' skips the browser's own cache, so an update never stores old files
+      ASSETS.map((url) => new Request(url, { cache: 'reload' }))
+    ))
   );
   self.skipWaiting();
 });

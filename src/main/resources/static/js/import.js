@@ -159,7 +159,7 @@ ${csvText}`;
 
   const response = await fetch(AI_PROXY_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: _authHeaders(),
     body: JSON.stringify({
       model: IMPORT_MODEL,
       max_tokens: 4096,

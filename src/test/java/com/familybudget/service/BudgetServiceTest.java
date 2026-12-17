@@ -41,9 +41,8 @@ class BudgetServiceTest {
         entity.setData(SAMPLE_JSON);
         when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.of(entity));
 
-        String result = service.loadData();
-
-        assertThat(result).isEqualTo(SAMPLE_JSON);
+        assertThat(service.load().data()).isEqualTo(SAMPLE_JSON);
+        assertThat(service.load().revision()).isEqualTo("legacy"); // saved before revisions existed
     }
 
     @Test
@@ -51,7 +50,7 @@ class BudgetServiceTest {
     void loadData_returnsNullWhenAbsent() {
         when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.empty());
 
-        assertThat(service.loadData()).isNull();
+        assertThat(service.load()).isEqualTo(new BudgetService.Snapshot(null, BudgetService.NO_REVISION));
     }
 
     // ── saveData ──────────────────────────────────────────────────────────────
@@ -59,10 +58,10 @@ class BudgetServiceTest {
     @Test
     @DisplayName("saveData inserts a new row when none exists")
     void saveData_insertsNewEntity() {
-        when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.empty());
+        when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.empty());
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.saveData(SAMPLE_JSON);
+        service.save(SAMPLE_JSON, "none");
 
         ArgumentCaptor<AppDataEntity> captor = ArgumentCaptor.forClass(AppDataEntity.class);
         verify(repo).save(captor.capture());
@@ -76,11 +75,12 @@ class BudgetServiceTest {
         AppDataEntity existing = new AppDataEntity();
         existing.setHouseholdId(HOUSEHOLD);
         existing.setData("{\"old\":true}");
+        existing.setRevision("r1");
 
-        when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.of(existing));
+        when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.of(existing));
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.saveData(SAMPLE_JSON);
+        service.save(SAMPLE_JSON, "r1");
 
         // Only one save call, and it carries the new payload
         ArgumentCaptor<AppDataEntity> captor = ArgumentCaptor.forClass(AppDataEntity.class);
@@ -91,10 +91,10 @@ class BudgetServiceTest {
     @Test
     @DisplayName("saveData throws IllegalArgumentException for null or blank input")
     void saveData_rejectsBlankPayload() {
-        assertThatThrownBy(() -> service.saveData(null))
+        assertThatThrownBy(() -> service.save(null, "none"))
             .isInstanceOf(IllegalArgumentException.class);
 
-        assertThatThrownBy(() -> service.saveData("   "))
+        assertThatThrownBy(() -> service.save("   ", "none"))
             .isInstanceOf(IllegalArgumentException.class);
 
         // Repository should never be touched when input is invalid
@@ -104,11 +104,26 @@ class BudgetServiceTest {
     @Test
     @DisplayName("saveData accepts a minimal non-blank payload like an empty JSON object")
     void saveData_acceptsMinimalNonBlankPayload() {
-        when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.empty());
+        when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.empty());
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         // "{}" is non-blank — service should accept it without throwing
-        assertThatCode(() -> service.saveData("{}")).doesNotThrowAnyException();
+        assertThatCode(() -> service.save("{}", "none")).doesNotThrowAnyException();
         verify(repo).save(any());
+    }
+
+    @Test
+    @DisplayName("save refuses to overwrite a revision the caller has not seen")
+    void save_rejectsStaleRevision() {
+        AppDataEntity existing = new AppDataEntity();
+        existing.setData(SAMPLE_JSON);
+        existing.setRevision("r2");
+        when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.of(existing));
+
+        BudgetService.SaveResult result = service.save("{}", "r1");
+
+        assertThat(result.saved()).isFalse();
+        assertThat(result.current()).isEqualTo(new BudgetService.Snapshot(SAMPLE_JSON, "r2"));
+        verify(repo, never()).save(any());
     }
 }
