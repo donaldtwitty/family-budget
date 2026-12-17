@@ -88,7 +88,7 @@ function saveAppData() {
   _saveTimer = setTimeout(syncNow, 150);
 }
 
-/** @param {'ok'|'err'|'auth'|'locked'|'offline'} type */
+/** @param {'ok'|'err'|'auth'|'limited'|'locked'|'offline'} type */
 function _flashSave(type) {
   const el = document.getElementById('savemsg');
   if (!el) return;
@@ -96,6 +96,7 @@ function _flashSave(type) {
     ok:      '✓ Saved',
     err:     '⚠ Save failed',
     auth:    '⚠ Sync needs access code',
+    limited: '⚠ Too many wrong access codes, try again later',
     locked:  '⚠ Server is locked: access code not set up',
     offline: 'Saved on this device, will sync later',
   };

@@ -346,3 +346,18 @@ test('one phone moves a payday while the other records it: the recording wins', 
   await one.syncNow(); await two.syncNow(); await one.syncNow();
   for (const p of [one, two]) assert.equal(p.data.income[0].when.due, '2027-01-07');
 });
+
+test('a turned-down access code is not sent again until a new one is entered', async () => {
+  const server = new Server();
+  let requests = 0;
+  const fetchOnce = server.fetch.bind(server);
+  server.fetch = async (u, o) => { requests++; return { status: 401, headers: { get: () => null }, json: async () => null }; };
+  const p = phone({ server });
+  p.store['family-budget-api-token'] = 'old-code';
+  assert.equal(await p.syncNow(), 'auth');
+  assert.equal(await p.syncNow(), 'auth');
+  assert.equal(requests, 1);
+  server.fetch = fetchOnce;
+  p.store['family-budget-api-token'] = 'new-code';
+  assert.equal(await p.syncNow(), 'ok');
+});

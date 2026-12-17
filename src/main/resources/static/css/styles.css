@@ -823,3 +823,7 @@ button { font-family: var(--font-body); cursor: pointer; }
 [data-theme="dark"] .led-row__bal--low, [data-theme="dark"] .led-late { color: #f87171; }
 [data-theme="dark"] .led-row__sub, [data-theme="dark"] .led-row__bal { color: var(--text-secondary); }
 [data-theme="dark"] .nav-tab--spend span { color: var(--text-secondary); }
+.pin-screen--busy .pin-keypad { opacity: .5; pointer-events: none; }
+.pin-forgot__text { color: #fff; opacity: .85; font-size: 14px; line-height: 1.5; text-align: center; margin: 4px 0 14px; max-width: 300px; }
+.pin-forgot__input { max-width: 300px; margin-bottom: 4px; background: #fff; color: #1f2937; border-color: transparent; }
+#pin-screen .btn { max-width: 300px; }

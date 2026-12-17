@@ -350,7 +350,11 @@ function saveApiToken() {
   if (!token) { alert('Please enter an access code.'); return; }
   localStorage.setItem('family-budget-api-token', token);
   hideModal();
-  syncNow().then((result) => { if (result === 'auth') alert('That access code was not accepted.'); render(); });
+  syncNow().then((result) => {
+    if (result === 'auth') alert('That access code was not accepted.');
+    if (result === 'limited') alert('Too many wrong access codes were tried. Wait 15 minutes, then enter it again.');
+    render();
+  });
 }
 
 function clearApiToken() {

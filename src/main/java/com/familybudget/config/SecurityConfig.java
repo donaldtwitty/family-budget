@@ -52,7 +52,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-            .addFilterBefore(new ApiTokenFilter(locked ? "" : apiToken, open), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new ApiTokenFilter(locked ? "" : apiToken, open, new FailedAttempts()), UsernamePasswordAuthenticationFilter.class)
             // Disable CSRF for stateless REST API
             .csrf(AbstractHttpConfigurer::disable)
 

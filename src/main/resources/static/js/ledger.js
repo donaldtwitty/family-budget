@@ -173,7 +173,6 @@ function renderMore() {
     ['Sync and access code', 'data-action="show-sync"'],
     ['PIN lock', 'data-action="show-pin-settings"'],
     ['Bill reminders', 'data-action="enable-notifications"'],
-    ['Receipt scanning', 'data-action="show-api-key-settings"'],
     ['Install on your phone', 'data-action="show-install"'],
   ]);
 }

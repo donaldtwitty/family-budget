@@ -120,8 +120,11 @@ In **your Spring Boot service → Variables**, add:
 |----------|-------|
 | `SPRING_PROFILES_ACTIVE` | `prod` |
 | `BUDGET_API_TOKEN` | Your family's access code: random, at least 16 characters. Each phone asks for it once. **Without it the app stays locked.** |
-| `ANTHROPIC_API_KEY` | *(optional)* Turns on the budget assistant and bank CSV import |
+| `ANTHROPIC_API_KEY` | *(optional)* Turns on the budget assistant, bank CSV import and receipt scanning. It stays on the server; phones never see it. |
 | `PORT` | `8080` *(Railway sets this automatically — you can skip it)* |
+
+> After 10 wrong access codes from one address in 15 minutes, that address is refused for 15 minutes, even with the right code.
+> If you change `BUDGET_API_TOKEN`, enter the new code on each phone: a phone stops syncing after its code is refused, so it can't trip that limit for everyone on the same Wi-Fi.
 
 > `DATABASE_URL` is injected automatically by the PostgreSQL plugin.
 > You do **not** need to set it manually.

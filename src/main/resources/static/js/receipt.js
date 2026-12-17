@@ -1,62 +1,16 @@
 /**
- * receipt.js — Receipt scanning via the Anthropic Vision API.
+ * receipt.js — Receipt scanning with Claude, through the server's AI proxy.
  * Handles camera capture, gallery upload, API call, and confirm form.
  */
 
 /* eslint-disable no-unused-vars */
 
-const API_KEY_STORAGE = 'family-budget-anthropic-key';
 const ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001'; // fast + cheap for vision tasks
-const ANTHROPIC_URL   = 'https://api.anthropic.com/v1/messages';
+const RECEIPT_MAX_SIDE = 1600; // pixels; plenty to read a receipt, small enough to send quickly
 
-/* ── API Key ─────────────────────────────────────────────── */
-
-/** @returns {string|null} */
-function getApiKey() {
-  try { return localStorage.getItem(API_KEY_STORAGE); } catch { return null; }
-}
-
-/** @param {string} key */
-function saveApiKey(key) { localStorage.setItem(API_KEY_STORAGE, key.trim()); }
-
-function showApiKeySetup() {
-  showModal('Set Up Receipt Scanning', `
-    <div class="info-panel info-panel--green">
-      <strong>One-time setup:</strong><br>
-      Go to <strong>console.anthropic.com</strong>, create a free account, and copy your API key. Receipt scanning costs fractions of a cent per scan.
-    </div>
-    <div><label class="form-label" for="f-apikey">Anthropic API Key</label>
-      <input id="f-apikey" class="form-input form-input--mono" type="password" placeholder="sk-ant-api03-..." autocomplete="off" autocorrect="off" autocapitalize="none" />
-    </div>
-    <button class="btn btn--primary" data-action="save-api-key">✅ Save &amp; Continue</button>
-    <p class="sync-note">🔒 Stored on this device only</p>
-  `);
-}
-
-function saveApiKeyAndContinue() {
-  const key = val('f-apikey');
-  if (!key || !key.startsWith('sk-ant-')) { alert('Please enter a valid Anthropic API key (starts with sk-ant-)'); return; }
-  saveApiKey(key);
-  showReceiptSourcePicker();
-}
-
-function showApiKeyModal() {
-  const existing = getApiKey();
-  showModal('Receipt Scan Settings', `
-    <div class="info-panel info-panel--green">Your API key is stored only on this device.</div>
-    <div><label class="form-label" for="f-apikey">API Key ${existing ? '<span style="color:#1b4332">(✓ configured)</span>' : ''}</label>
-      <input id="f-apikey" class="form-input form-input--mono" type="password" placeholder="${existing ? '••••••••••••' : 'sk-ant-api03-...'}" autocomplete="off" autocorrect="off" autocapitalize="none" />
-    </div>
-    <button class="btn btn--primary" data-action="save-api-key">💾 Save Key</button>
-    ${existing ? '<button class="btn btn--outline-red" data-action="clear-api-key">🗑 Remove Key</button>' : ''}
-    <p class="sync-note">Get a free key at <strong>console.anthropic.com</strong></p>
-  `);
-}
-
-function clearApiKey() {
-  if (!confirm('Remove API key? Receipt scanning will stop working.')) return;
-  localStorage.removeItem(API_KEY_STORAGE);
-  hideModal();
+/** Older versions kept a Claude key on the phone; scanning now goes through the server instead. */
+function forgetOldReceiptKey() {
+  try { localStorage.removeItem('family-budget-anthropic-key'); } catch { /* storage unavailable */ }
 }
 
 /* ── Source Picker ───────────────────────────────────────── */
@@ -100,19 +54,25 @@ function handleReceiptFileChosen(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
   showScanningLoader();
-  fileToBase64(file)
-    .then((base64) => scanReceiptWithClaude(base64, file.type))
+  shrinkImage(file)
+    .then(({ base64, type }) => scanReceiptWithClaude(base64, type))
     .catch((err)   => { console.error(err); showScanError('Could not read the image. Please try again.'); });
 }
 
-/** @param {File} file @returns {Promise<string>} */
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload  = () => resolve(reader.result.split(',')[1]);
-    reader.onerror = () => reject(new Error('FileReader error'));
-    reader.readAsDataURL(file);
-  });
+/**
+ * Phone photos can be several megabytes; the AI service refuses images over 5 MB.
+ * Redraws the photo at most RECEIPT_MAX_SIDE pixels on its longest side, as JPEG.
+ * @param {File} file @returns {Promise<{ base64: string, type: string }>}
+ */
+async function shrinkImage(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale  = Math.min(1, RECEIPT_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width  = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return { base64: canvas.toDataURL('image/jpeg', 0.85).split(',')[1], type: 'image/jpeg' };
 }
 
 function showScanningLoader() {
@@ -131,9 +91,6 @@ function showScanningLoader() {
  * @param {string} mimeType
  */
 async function scanReceiptWithClaude(base64Image, mimeType) {
-  const apiKey = getApiKey();
-  if (!apiKey) { showApiKeySetup(); return; }
-
   const catNames = SPENDING_CATEGORIES.map((c) => c.name).join(', ');
   const prompt   = `You are a receipt parser. Analyze this receipt or order confirmation and extract purchase details.
 Return ONLY a valid JSON object with no other text, markdown, or explanation:
@@ -147,14 +104,10 @@ Rules:
 Always return valid JSON.`;
 
   try {
-    const response = await fetch(ANTHROPIC_URL, {
+    // The server adds its own key, so no key is ever stored on the phone
+    const response = await fetch(AI_PROXY_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
+      headers: _authHeaders(),
       body: JSON.stringify({
         model: ANTHROPIC_MODEL, max_tokens: 256,
         messages: [{ role: 'user', content: [
@@ -164,7 +117,9 @@ Always return valid JSON.`;
       }),
     });
 
-    if (response.status === 401) { showScanError('Invalid API key. Check your key in Receipt Scan Settings.'); return; }
+    if (response.status === 401) { showScanError('The household access code is missing or wrong. Enter it under More, Sync and access code.'); return; }
+    if (response.status === 429) { showScanError('Too many wrong access codes were tried. Wait 15 minutes and try again.'); return; }
+    if (response.status === 503) { showScanError('Receipt scanning is not turned on for this server yet.'); return; }
     if (!response.ok) { const e = await response.json().catch(() => ({})); throw new Error(e?.error?.message || `API error ${response.status}`); }
 
     const data    = await response.json();
@@ -236,7 +191,5 @@ function showScanError(message) {
   `);
 }
 
-/** Main entry — checks for API key first */
-function startReceiptScan() {
-  if (!getApiKey()) { showApiKeySetup(); } else { showReceiptSourcePicker(); }
-}
+/** Main entry */
+function startReceiptScan() { showReceiptSourcePicker(); }

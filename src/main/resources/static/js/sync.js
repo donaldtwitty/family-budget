@@ -182,8 +182,15 @@ async function _request(options) {
   return { status: res.status, rev: res.headers.get(REVISION_HEADER), json: () => res.json() };
 }
 
-/** @returns {Promise<'ok'|'auth'|'locked'|'offline'>} */
+/**
+ * The access code the server last turned down. Sending it again would only count as more
+ * wrong guesses (and could shut out everyone on the same Wi-Fi), so sync waits for a new one.
+ */
+let _rejectedCode = null;
+
+/** @returns {Promise<'ok'|'auth'|'limited'|'locked'|'offline'>} */
 async function _syncOnce() {
+  if (_rejectedCode !== null && _getApiToken() === _rejectedCode) return 'auth';
   for (let attempt = 0; attempt < 6; attempt++) {
     if (_base.pending || !hasUnsyncedChanges()) {
       const res = await _request({ headers: _authHeaders() });
@@ -216,7 +223,8 @@ async function _syncOnce() {
 }
 
 function _failure(status) {
-  return status === 401 ? 'auth' : status === 503 ? 'locked' : 'offline';
+  if (status === 401) _rejectedCode = _getApiToken();
+  return status === 401 ? 'auth' : status === 429 ? 'limited' : status === 503 ? 'locked' : 'offline';
 }
 
 let _syncRun = null, _syncAgain = false, _askedForCode = false;
@@ -231,7 +239,7 @@ function syncNow() {
       _syncRun = null;
       if (_syncAgain) { _syncAgain = false; return syncNow(); }
       if (result === 'ok') { if (hadChanges) _flashSave('ok'); }
-      else if (result === 'auth' || hasUnsyncedChanges()) _flashSave(result);
+      else if (result === 'auth' || result === 'limited' || hasUnsyncedChanges()) _flashSave(result);
       if (result === 'auth' && !_askedForCode) { _askedForCode = true; showApiTokenModal(); }
       return result;
     });

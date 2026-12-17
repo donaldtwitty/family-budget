@@ -183,15 +183,6 @@ document.addEventListener('click', (event) => {
     case 'open-gallery-direct':
       document.getElementById('receipt-gallery')?.click();
       break;
-    case 'save-api-key':
-      saveApiKeyAndContinue();
-      break;
-    case 'clear-api-key':
-      clearApiKey();
-      break;
-    case 'show-api-key-settings':
-      showApiKeyModal();
-      break;
 
     // ── Goals ──────────────────────────────────────────────
     case 'add-goal':
@@ -434,6 +425,7 @@ document.addEventListener('touchend', (e) => {
   });
   render();
   registerServiceWorker();
+  forgetOldReceiptKey();
   initPinLock();
   await syncNow();
   checkBillNotifications();
