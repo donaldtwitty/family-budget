@@ -364,12 +364,36 @@ document.addEventListener('input', (e) => {
 });
 
 /* ── Service Worker ──────────────────────────────────────── */
+/**
+ * Registers the offline copy and keeps the app on the newest version. When a new version takes
+ * over while the app is open, the page reloads into it: right away if nothing is being typed,
+ * otherwise the next time the app is left. Entries are already saved, so a reload loses nothing.
+ */
 function registerServiceWorker() {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch((err) =>
-      console.warn('SW registration failed:', err)
-    );
-  }
+  if (!('serviceWorker' in navigator)) return;
+  const hadVersion = !!navigator.serviceWorker.controller; // false on the very first visit
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
+  }).catch((err) => console.warn('SW registration failed:', err));
+
+  let reloading = false;
+  const reloadNow = () => { if (!reloading) { reloading = true; location.reload(); } };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadVersion || reloading) return;
+    if (_safeToReload()) { reloadNow(); return; }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') reloadNow();
+    });
+  });
+}
+
+/** True unless a form is open or something has been typed on the sign-in screen. */
+function _safeToReload() {
+  if (document.getElementById('overlay')?.classList.contains('open')) return false;
+  const typed = [...document.querySelectorAll('#auth-screen input')].some((i) => i.value);
+  return !typed;
 }
 
 /* ── Dark mode ───────────────────────────────────────────── */

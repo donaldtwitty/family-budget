@@ -1,9 +1,12 @@
 /**
- * sw.js — Service worker for offline caching.
- * Caches all app shell files on install; serves from cache first.
+ * sw.js — Service worker for offline use.
+ * Online, every file comes fresh from the server (so an update shows on the first open, and
+ * adding the app to a home screen reads the current name and icon). The saved copy is used
+ * only when the server can't be reached.
  */
 
-const CACHE_NAME = 'family-budget-v26';
+const CACHE_NAME = 'family-budget-v27';
+const NETWORK_WAIT_MS = 6000; // on a very slow connection, fall back to the saved copy
 
 const ASSETS = [
   './',
@@ -52,13 +55,29 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const req = event.request;
   // Never cache API or Anthropic calls — always go to network
-  if (event.request.url.includes('anthropic.com') ||
-      event.request.url.includes('/api/')) return;
-
-  event.respondWith(
-    caches.match(event.request).then((cached) =>
-      cached || fetch(event.request).catch(() => caches.match('./index.html'))
-    )
-  );
+  if (req.method !== 'GET' || req.url.includes('anthropic.com') || req.url.includes('/api/')) return;
+  event.respondWith(networkFirst(req));
 });
+
+async function networkFirst(req) {
+  const cache = await caches.open(CACHE_NAME);
+  const url = new URL(req.url);
+  try {
+    const res = await Promise.race([
+      fetch(req, { cache: 'no-cache' }),
+      new Promise((_, fail) => setTimeout(() => fail(new Error('slow')), NETWORK_WAIT_MS)),
+    ]);
+    // Keep a copy for offline use. Addresses with a query (like ?invite=...) are never stored.
+    if ((res.ok || res.type === 'opaque') && !url.search) {
+      cache.put(req.mode === 'navigate' ? './index.html' : req, res.clone());
+    }
+    return res;
+  } catch {
+    const saved = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
+    if (saved) return saved;
+    if (req.mode === 'navigate') return (await cache.match('./index.html')) || Response.error();
+    return Response.error();
+  }
+}
