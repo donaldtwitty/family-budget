@@ -194,36 +194,22 @@ function _pinToast(msg) {
 }
 
 /**
- * Shown on the lock screen itself. Resetting needs the household access code saved on this
- * phone, so picking up the phone is not enough to get past the PIN. A phone with no saved code
- * can only reset by clearing its own copy of the ledger (the server and other phones keep theirs).
+ * Shown on the lock screen itself. The way past a forgotten PIN is to sign out of this phone,
+ * which removes the ledger copy and the PIN, then sign back in with the account password.
+ * So picking up the phone is not enough to get in; knowing the password is.
  */
 function _showForgotPin() {
   const inner = document.querySelector('#pin-screen .pin-screen__inner');
   if (!inner) return;
-  const hasCode = !!_getApiToken();
   inner.innerHTML = `
-    <h2 class="pin-screen__title">Reset PIN</h2>
-    ${hasCode ? `
-      <p class="pin-forgot__text">Enter your household access code to choose a new PIN. Your ledger stays as it is.</p>
-      <input id="pin-reset-code" class="form-input pin-forgot__input" type="password" autocomplete="off" autocapitalize="none" aria-label="Household access code" />
-      <p class="pin-screen__subtitle pin-screen__subtitle--error" id="pin-reset-msg">&nbsp;</p>
-      <button class="btn btn--primary" id="pin-reset-go">Reset PIN</button>` : `
-      <p class="pin-forgot__text">This phone has no household access code saved, so the only way in is to clear this phone's copy of the ledger. Copies on the server and other phones are not touched.</p>
-      <button class="btn btn--outline-red" id="pin-reset-wipe">Clear this phone and reset PIN</button>`}
+    <h2 class="pin-screen__title">Forgot PIN?</h2>
+    <p class="pin-forgot__text">Sign out of this phone, then sign back in with your email and password (or Google) and choose a new PIN. Your ledger is safe on the server; anything this phone hasn't synced yet will be lost.</p>
+    <button class="btn btn--outline-red" id="pin-reset-signout">Sign out of this phone</button>
     <button class="pin-screen__link" id="pin-reset-back">Back</button>`;
   document.getElementById('pin-reset-back').addEventListener('click', () => showPinScreen('unlock'));
-  document.getElementById('pin-reset-go')?.addEventListener('click', () => {
-    if (_pinWait() > 0) { document.getElementById('pin-reset-msg').textContent = `✗ Too many tries, wait ${_waitText(_pinWait())}`; return; }
-    if (document.getElementById('pin-reset-code').value.trim() === _getApiToken()) { _clearPinFails(); _restartPin(); return; }
-    const w = _recordPinFail();
-    document.getElementById('pin-reset-msg').textContent = w ? `✗ Not the right code, wait ${_waitText(w)}` : '✗ Not the right code';
-  });
-  document.getElementById('pin-reset-wipe')?.addEventListener('click', () => {
-    if (!confirm("Clear this phone's copy of the ledger and reset the PIN? This can't be undone on this phone.")) return;
-    [STORAGE_KEY, SYNC_KEY, PIN_FAILS_KEY].forEach((k) => localStorage.removeItem(k));
-    _clearPin();
-    location.reload();
+  document.getElementById('pin-reset-signout').addEventListener('click', () => {
+    if (!confirm('Sign out of this phone? You will need your password to sign back in.')) return;
+    signOutThisPhone();
   });
 }
 

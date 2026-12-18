@@ -65,8 +65,17 @@ family-budget-app/
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/health` | Health probe — always returns `{"status":"ok"}` |
-| `GET` | `/api/data` | Load AppData JSON (`204` if none exists yet) |
-| `PUT` | `/api/data` | Save full AppData JSON |
+| `POST` | `/api/auth/signup`, `/confirm`, `/signin`, `/google`, `/forgot`, `/reset` | Accounts and sign-in (open) |
+| `GET` | `/api/auth/me` | The signed-in person, their households, and whether an old budget is waiting |
+| `GET`/`POST` | `/api/households` | List or create households |
+| `POST` | `/api/households/claim-old` | Bring the ledger from before accounts into a new household (needs `BUDGET_API_TOKEN` once) |
+| `GET`/`DELETE` | `/api/households/{id}/members[/{userId}]` | Members; owners remove, anyone can leave |
+| `POST` | `/api/households/{id}/invites`, `/api/invites/preview`, `/api/invites/accept` | One-time invite links (7 days) |
+| `GET` | `/api/households/{id}/data` | Load a household's ledger (`204` if none yet) |
+| `PUT` | `/api/households/{id}/data` | Save it (`409` if out of date) |
+
+Everything except health, sign-in and the invite preview needs `Authorization: Bearer <session>`.
+Anyone outside a household gets `404` for it.
 
 The frontend's `AppData` shape is stored verbatim as a PostgreSQL `JSONB` column, so zero schema migrations are needed when the frontend data structure evolves.
 
@@ -119,12 +128,17 @@ In **your Spring Boot service → Variables**, add:
 | Variable | Value |
 |----------|-------|
 | `SPRING_PROFILES_ACTIVE` | `prod` |
-| `BUDGET_API_TOKEN` | Your family's access code: random, at least 16 characters. Each phone asks for it once. **Without it the app stays locked.** |
+| `APP_URL` | The app's public address, e.g. `https://your-app.up.railway.app`. Used in emailed links. |
+| `RESEND_API_KEY` | Sends the confirm-your-email and reset-password emails (resend.com). **Without it, emails only go to the server log**, so nobody can finish signing up. |
+| `MAIL_FROM` | The sender, e.g. `Family Budget <budget@yourdomain.com>`. The domain must be verified in Resend. |
+| `GOOGLE_CLIENT_ID` | *(optional)* Turns on "Sign in with Google". A Web OAuth client ID from Google Cloud Console, with your app's address as an authorized JavaScript origin. |
+| `BUDGET_API_TOKEN` | *(only if you used the app before accounts)* The old household access code. Needed once, on "Bring over our existing budget". Remove it after. |
 | `ANTHROPIC_API_KEY` | *(optional)* Turns on the budget assistant, bank CSV import and receipt scanning. It stays on the server; phones never see it. |
 | `PORT` | `8080` *(Railway sets this automatically — you can skip it)* |
 
-> After 10 wrong access codes from one address in 15 minutes, that address is refused for 15 minutes, even with the right code.
-> If you change `BUDGET_API_TOKEN`, enter the new code on each phone: a phone stops syncing after its code is refused, so it can't trip that limit for everyone on the same Wi-Fi.
+> Limits: 10 wrong passwords for one email (or 20 from one address) in 15 minutes shuts it out for 15 minutes.
+> One address can ask for 10 emails (sign-ups, resends, resets) per 15 minutes.
+> Passwords are stored with BCrypt; sessions, email links and invites are random secrets stored only as hashes.
 
 > `DATABASE_URL` is injected automatically by the PostgreSQL plugin.
 > You do **not** need to set it manually.
@@ -160,7 +174,7 @@ data syncs through the database automatically.
 ./mvnw spring-boot:run
 ```
 
-Open `http://localhost:8082` — the full app runs locally.
+Open `http://localhost:8082` — the full app runs locally. With no `RESEND_API_KEY`, the sign-up screen shows the confirmation link itself, so you can try accounts without email.
 
 H2 console available at `http://localhost:8082/h2-console`
 - JDBC URL: `jdbc:h2:mem:familybudget`
@@ -174,7 +188,7 @@ If you get an error, run this command:
 ## How Data Sync Works
 
 ```
-Phone A  ──PUT /api/data──►  PostgreSQL (Railway)  ◄──GET /api/data──  Phone B
+Phone A  ──PUT /api/households/{id}/data──►  PostgreSQL  ◄──GET──  Phone B (same household)
                                       │
                               (single source of truth)
 ```
@@ -193,7 +207,8 @@ Run the browser-side tests with `node --test src/test/js/budget.test.js`.
 
 ## Production Hardening Checklist
 
-- [ ] Set `BUDGET_API_TOKEN` (see Step 4)
+- [ ] Set `APP_URL`, `RESEND_API_KEY` and `MAIL_FROM` (see Step 4)
+- [ ] Bring over the old budget, then remove `BUDGET_API_TOKEN`
 - [ ] Enable Railway's **Private Networking** to keep the DB off the public internet
 - [ ] Set up Railway's **Usage Limits** to avoid unexpected charges
 - [ ] Add a custom domain via **Settings → Domains**

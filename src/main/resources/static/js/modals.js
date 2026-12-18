@@ -236,51 +236,20 @@ function confirmDeleteAccount(id) {
   hideModal();
 }
 
-/* ── Sync Modal ──────────────────────────────────────────── */
-
-function showSyncModal() {
-  const code = btoa(unescape(encodeURIComponent(JSON.stringify(AppData))));
-  showModal('Sync Between Phones', `
-    <div class="info-panel info-panel--green">
-      <strong>Phones sync on their own.</strong><br>
-      Open this same web address on each phone and enter your family's access code.
-      The code below is only for backup, or for moving a budget by hand.
-    </div>
-    <div>
-      <div class="code-export">
-        <label class="form-label" style="margin:0">Your Export Code</label>
-        <button class="copy-btn" id="copy-btn" data-action="copy-code">📋 Copy</button>
-      </div>
-      <div class="code-box" id="export-code">${esc(code)}</div>
-    </div>
-    <hr class="sync-divider" />
-    <div><label class="form-label" for="f-import">Import Code</label><textarea id="f-import" class="form-input form-input--mono" placeholder="Paste the export code here…"></textarea></div>
-    <button class="btn btn--primary" data-action="import-data">⬇️ Import &amp; Sync</button>
-    <p class="sync-note">⚠ Importing replaces all data on this phone</p>
-    <hr class="sync-divider" />
-    <p class="danger-zone-label">🔐 Server Access</p>
-    <button class="btn btn--subtle" data-action="show-api-token">🔑 Set Access Code</button>
-    <p class="sync-note">Required if your server is password-protected</p>
-    <hr class="sync-divider" />
-    <p class="danger-zone-label">⚠ Danger Zone</p>
-    <button class="btn btn--outline-red" data-action="show-reset-confirm">🗑 Reset All Data…</button>
-  `);
-}
-
 /* ── Reset All Data ──────────────────────────────────────── */
 
 function showResetConfirm() {
-  showModal('Reset All Data', `
+  showModal("Erase this household's ledger", `
     <div class="info-panel info-panel--yellow">
-      <strong>⚠ This cannot be undone.</strong><br>
-      Every transaction, bill, income source, account, goal, and debt will be permanently deleted from this device and the server.
+      <strong>This cannot be undone.</strong><br>
+      Every entry, scheduled bill and paycheck, account, goal, and debt in this household's ledger will be permanently deleted, for everyone in the household.
     </div>
     <div>
       <label class="form-label" for="f-reset-confirm">Type <strong>RESET</strong> to confirm</label>
       <input id="f-reset-confirm" class="form-input" type="text" placeholder="RESET"
              autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
     </div>
-    <button class="btn btn--outline-red" data-action="confirm-reset-data">🗑 Delete Everything</button>
+    <button class="btn btn--outline-red" data-action="confirm-reset-data">Erase everything</button>
     <button class="btn btn--subtle" data-action="hide-modal">Cancel</button>
   `);
 }
@@ -295,72 +264,6 @@ function confirmResetData() {
   saveAppData();
   hideModal();
   render();
-}
-
-function copyExportCode() {
-  const code = document.getElementById('export-code')?.textContent || '';
-  const btn  = document.getElementById('copy-btn');
-  const done = () => { if (btn) btn.textContent = '✓ Copied!'; setTimeout(() => { if (btn) btn.textContent = '📋 Copy'; }, 2000); };
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(code).then(done).catch(() => { _fallbackCopy(code); done(); });
-  } else { _fallbackCopy(code); done(); }
-}
-
-function _fallbackCopy(text) {
-  const ta = document.createElement('textarea');
-  ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
-  document.body.appendChild(ta); ta.focus(); ta.select();
-  document.execCommand('copy'); document.body.removeChild(ta);
-}
-
-function importData() {
-  const raw = document.getElementById('f-import')?.value.trim();
-  if (!raw) { alert('Please paste the export code first.'); return; }
-  try {
-    const imp = JSON.parse(decodeURIComponent(escape(atob(raw))));
-    if (!imp.bills || !imp.income || !imp.goals || !imp.debts) throw new Error('Invalid');
-    AppData = migrateAppData(imp);
-    saveAppData(); hideModal();
-    alert('✅ Data imported successfully!');
-  } catch { alert('❌ Invalid code. Make sure you copied the full code.'); }
-}
-
-/* ── API Access Token ────────────────────────────────────── */
-
-function showApiTokenModal() {
-  const existing = localStorage.getItem('family-budget-api-token');
-  showModal('Server Access Code', `
-    <div class="info-panel info-panel--green">
-      If your server is password-protected, enter the access code here. It is stored only on this device.
-    </div>
-    <div>
-      <label class="form-label" for="f-api-token">Access Code ${existing ? '<span style="color:#1b4332">(✓ configured)</span>' : ''}</label>
-      <input id="f-api-token" class="form-input form-input--mono" type="password"
-             placeholder="${existing ? '••••••••••••' : 'Enter access code…'}"
-             autocomplete="off" autocorrect="off" autocapitalize="none" />
-    </div>
-    <button class="btn btn--primary" data-action="save-api-token">💾 Save Code</button>
-    ${existing ? '<button class="btn btn--outline-red" data-action="clear-api-token">🗑 Remove Code</button>' : ''}
-    <button class="btn btn--subtle" data-action="hide-modal">Cancel</button>
-  `);
-}
-
-function saveApiToken() {
-  const token = val('f-api-token');
-  if (!token) { alert('Please enter an access code.'); return; }
-  localStorage.setItem('family-budget-api-token', token);
-  hideModal();
-  syncNow().then((result) => {
-    if (result === 'auth') alert('That access code was not accepted.');
-    if (result === 'limited') alert('Too many wrong access codes were tried. Wait 15 minutes, then enter it again.');
-    render();
-  });
-}
-
-function clearApiToken() {
-  if (!confirm('Remove access code? Cloud sync will stop working until you re-enter it.')) return;
-  localStorage.removeItem('family-budget-api-token');
-  hideModal();
 }
 
 /* ── Undo Toast ──────────────────────────────────────────── */

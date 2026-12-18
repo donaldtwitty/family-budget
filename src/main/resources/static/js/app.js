@@ -316,10 +316,22 @@ document.addEventListener('click', (event) => {
       render();
       break;
 
-    // ── Sync & Install ─────────────────────────────────────
-    case 'show-sync':
-      showSyncModal();
-      break;
+    // ── Household, account and install ─────────────────────
+    case 'show-household':     showHouseholdModal(); break;
+    case 'create-invite':      createInvite(); break;
+    case 'copy-invite':        copyInvite(); break;
+    case 'share-invite':       shareInvite(); break;
+    case 'rename-household':   renameHousehold(); break;
+    case 'remove-member':      removeMember(id, target.dataset.name || 'this person'); break;
+    case 'make-owner':         makeOwner(id); break;
+    case 'leave-household':    leaveHousehold(); break;
+    case 'switch-household':   switchHousehold(id); break;
+    case 'new-household':      newHousehold(); break;
+    case 'show-account':       showAccountModal(); break;
+    case 'save-my-name':       saveMyName(); break;
+    case 'change-password':    changePassword(); break;
+    case 'signout-others':     signOutOthers(); break;
+    case 'signout-here':       signOutThisPhone(); break;
     case 'show-reset-confirm':
       showResetConfirm();
       break;
@@ -328,22 +340,6 @@ document.addEventListener('click', (event) => {
       break;
     case 'show-install':
       showInstallModal();
-      break;
-    case 'show-api-token':
-      showApiTokenModal();
-      break;
-    case 'save-api-token':
-      saveApiToken();
-      break;
-    case 'clear-api-token':
-      clearApiToken();
-      break;
-    case 'copy-code':
-      copyExportCode();
-      break;
-    case 'import-data':
-      importData();
-      render();
       break;
 
     default:
@@ -416,6 +412,8 @@ document.addEventListener('touchend', (e) => {
 /* ── Boot ────────────────────────────────────────────────── */
 (async function init() {
   _initDarkMode();
+  registerServiceWorker();
+  await ensureReady(); // signed in, with a household chosen (account.js)
   loadAppData();
   // Sync nav highlight with the restored tab before first render
   document.querySelectorAll('.nav-tab').forEach((btn) => {
@@ -424,7 +422,6 @@ document.addEventListener('touchend', (e) => {
     btn.setAttribute('aria-current', active ? 'page' : 'false');
   });
   render();
-  registerServiceWorker();
   forgetOldReceiptKey();
   initPinLock();
   await syncNow();

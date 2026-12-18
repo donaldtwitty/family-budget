@@ -9,9 +9,10 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Counts wrong access codes per visitor and shuts a visitor out for a while after too many,
- * so the household code can't be found by trying one guess after another.
- * While a visitor is shut out, even the right code is refused.
+ * Counts failures (wrong passwords, codes, or too many emails asked for) per key, such as a
+ * visitor's address or an email address, and shuts that key out for a while after too many,
+ * so passwords and codes can't be found by trying one guess after another.
+ * While shut out, even the right answer is refused.
  */
 public class FailedAttempts {
 
@@ -23,15 +24,21 @@ public class FailedAttempts {
 
     private final Map<String, Entry> byVisitor = new ConcurrentHashMap<>();
     private final Clock clock;
+    private final int maxFailures;
 
-    public FailedAttempts() { this(Clock.systemUTC()); }
+    public FailedAttempts() { this(MAX_FAILURES); }
 
-    FailedAttempts(Clock clock) { this.clock = clock; }
+    /** @param maxFailures how many failures in WINDOW shut a visitor out */
+    public FailedAttempts(int maxFailures) { this(Clock.systemUTC(), maxFailures); }
+
+    FailedAttempts(Clock clock) { this(clock, MAX_FAILURES); }
+
+    FailedAttempts(Clock clock, int maxFailures) { this.clock = clock; this.maxFailures = maxFailures; }
 
     /** @return seconds until the visitor may try again, or 0 if not shut out */
-    public long secondsShutOut(String visitor) {
-        Entry e = current(visitor);
-        if (e == null || e.failures() < MAX_FAILURES) return 0;
+    public long secondsShutOut(String key) {
+        Entry e = current(key);
+        if (e == null || e.failures() < maxFailures) return 0;
         return Math.max(1, Duration.between(clock.instant(), e.since().plus(WINDOW)).toSeconds());
     }
 

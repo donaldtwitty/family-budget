@@ -14,7 +14,7 @@ import java.time.Instant;
  * This mirrors the AppData shape the frontend already uses, so no
  * frontend data-structure change is needed.
  *
- * Schema: app_data(id, household_id, data JSONB, updated_at)
+ * Schema: app_data(id, household_id, data JSONB, revision, updated_at), one row per household
  */
 @Entity
 @Table(name = "app_data")
@@ -23,14 +23,13 @@ import java.time.Instant;
 @NoArgsConstructor
 public class AppDataEntity {
 
-    /** Always 1 for a single-household deployment. */
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     /**
-     * Logical household identifier — defaults to "default".
-     * Extend this to a real user/auth system when needed.
+     * The household this ledger belongs to (see auth.Household). "default" is the single
+     * ledger from before accounts, until someone brings it into a household.
      */
     @Column(name = "household_id", nullable = false, unique = true, length = 64)
     private String householdId = "default";

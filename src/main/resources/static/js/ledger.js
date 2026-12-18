@@ -169,8 +169,10 @@ function renderMore() {
   ]) + group('Bring in and take out', [
     ['Import bank CSV', 'data-action="start-csv-import"'],
     ['Export ledger', 'data-action="export-csv"'],
+  ]) + group('People', [
+    ['Household and members', 'data-action="show-household"'],
+    ['Your account', 'data-action="show-account"'],
   ]) + group('This app', [
-    ['Sync and access code', 'data-action="show-sync"'],
     ['PIN lock', 'data-action="show-pin-settings"'],
     ['Bill reminders', 'data-action="enable-notifications"'],
     ['Install on your phone', 'data-action="show-install"'],

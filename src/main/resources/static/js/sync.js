@@ -9,9 +9,12 @@
 
 /* eslint-disable no-unused-vars */
 
-const SYNC_KEY        = 'family-budget-sync';
+const SYNC_KEY        = 'family-budget-sync';      // + ":" + household id
 const REVISION_HEADER = 'X-Budget-Revision';
 const SYNC_POLL_MS    = 20000;
+
+/** Where this phone remembers the last version it shared, for the open household. */
+function syncKey() { return `${SYNC_KEY}:${currentHouseholdId()}`; }
 
 /* ── Comparing ───────────────────────────────────────────── */
 
@@ -142,14 +145,14 @@ function _freshBase() {
 }
 
 function _loadBase() {
-  try { _base = JSON.parse(localStorage.getItem(SYNC_KEY)); } catch { _base = null; }
+  try { _base = JSON.parse(localStorage.getItem(syncKey())); } catch { _base = null; }
   if (!_base || !_base.data) _base = _freshBase();
   _base.data = migrateAppData(_base.data);
 }
 
 function _persistSync() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(AppData));
-  localStorage.setItem(SYNC_KEY, JSON.stringify(_base));
+  localStorage.setItem(ledgerKey(), JSON.stringify(AppData));
+  localStorage.setItem(syncKey(), JSON.stringify(_base));
 }
 
 function hasUnsyncedChanges() { return !_sameBudget(AppData, _base.data); }
@@ -178,19 +181,13 @@ function _receive(rev, remote) {
 }
 
 async function _request(options) {
-  const res = await fetch('/api/data', { cache: 'no-store', signal: AbortSignal.timeout(10000), ...options });
+  const res = await fetch(`/api/households/${encodeURIComponent(currentHouseholdId())}/data`, { cache: 'no-store', signal: AbortSignal.timeout(10000), ...options });
   return { status: res.status, rev: res.headers.get(REVISION_HEADER), json: () => res.json() };
 }
 
-/**
- * The access code the server last turned down. Sending it again would only count as more
- * wrong guesses (and could shut out everyone on the same Wi-Fi), so sync waits for a new one.
- */
-let _rejectedCode = null;
-
-/** @returns {Promise<'ok'|'auth'|'limited'|'locked'|'offline'>} */
+/** @returns {Promise<'ok'|'auth'|'gone'|'offline'>} */
 async function _syncOnce() {
-  if (_rejectedCode !== null && _getApiToken() === _rejectedCode) return 'auth';
+  if (!sessionToken() || !currentHouseholdId()) return 'auth';
   for (let attempt = 0; attempt < 6; attempt++) {
     if (_base.pending || !hasUnsyncedChanges()) {
       const res = await _request({ headers: _authHeaders() });
@@ -222,12 +219,12 @@ async function _syncOnce() {
   return 'offline';
 }
 
+/** 401: the sign-in ended. 404: no longer in this household. Anything else: try again later. */
 function _failure(status) {
-  if (status === 401) _rejectedCode = _getApiToken();
-  return status === 401 ? 'auth' : status === 429 ? 'limited' : status === 503 ? 'locked' : 'offline';
+  return status === 401 ? 'auth' : status === 404 || status === 403 ? 'gone' : 'offline';
 }
 
-let _syncRun = null, _syncAgain = false, _askedForCode = false;
+let _syncRun = null, _syncAgain = false;
 
 /** Runs a sync now. Calls made while one is running are folded into one follow-up run. */
 function syncNow() {
@@ -239,8 +236,10 @@ function syncNow() {
       _syncRun = null;
       if (_syncAgain) { _syncAgain = false; return syncNow(); }
       if (result === 'ok') { if (hadChanges) _flashSave('ok'); }
-      else if (result === 'auth' || result === 'limited' || hasUnsyncedChanges()) _flashSave(result);
-      if (result === 'auth' && !_askedForCode) { _askedForCode = true; showApiTokenModal(); }
+      else if (hasUnsyncedChanges()) _flashSave(result);
+      // account.js asks the person to sign in again, or to pick another household
+      if (result === 'auth' && typeof onSignedOut === 'function') onSignedOut();
+      if (result === 'gone' && typeof onHouseholdGone === 'function') onHouseholdGone();
       return result;
     });
   return _syncRun;

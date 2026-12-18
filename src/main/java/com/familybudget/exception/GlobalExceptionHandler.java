@@ -1,5 +1,7 @@
 package com.familybudget.exception;
 
+import com.familybudget.auth.ApiException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -21,6 +23,20 @@ import java.util.Map;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /** Errors meant for the person using the app: the message is shown to them as is. */
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<Map<String, Object>> handleApi(ApiException ex) {
+        ResponseEntity<Map<String, Object>> response = buildError(ex.status(), ex.getMessage());
+        response.getBody().put("code", ex.code());
+        return response;
+    }
+
+    /** An address the app doesn't have. */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotFound(NoResourceFoundException ex) {
+        return buildError(HttpStatus.NOT_FOUND, "Not found");
+    }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> handleBadRequest(IllegalArgumentException ex) {

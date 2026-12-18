@@ -5,21 +5,33 @@
 
 /* eslint-disable no-unused-vars */
 
-const STORAGE_KEY     = 'family-budget-v5';
-const API_TOKEN_KEY   = 'family-budget-api-token';
+const STORAGE_KEY     = 'family-budget-v5';         // + ":" + household id
+const SESSION_KEY     = 'family-budget-session';    // this phone's sign-in
+const ACCOUNT_KEY     = 'family-budget-account';    // who is signed in, kept for offline starts
+const HOUSEHOLD_KEY   = 'family-budget-household';  // which household's ledger is open
 const AI_PROXY_URL    = '/api/ai/proxy';
 
 /** @type {object} Live application data */
 let AppData = {};
 
-/* ── API Token (server auth) ─────────────────────────────── */
+/* ── Sign-in and household ───────────────────────────────── */
 
-function _getApiToken() {
-  try { return localStorage.getItem(API_TOKEN_KEY) || ''; } catch { return ''; }
-}
+function _read(key) { try { return localStorage.getItem(key) || ''; } catch { return ''; } }
+
+/** The session secret this phone signed in with, or ''. */
+function sessionToken() { return _read(SESSION_KEY); }
+
+/** The household whose ledger is open, or ''. */
+function currentHouseholdId() { return _read(HOUSEHOLD_KEY); }
+
+/** The signed-in person ({ id, name, email, ... }), as last seen online. */
+function currentAccount() { try { return JSON.parse(_read(ACCOUNT_KEY)) || null; } catch { return null; } }
+
+/** Where this phone keeps its copy of the open household's ledger. */
+function ledgerKey() { return `${STORAGE_KEY}:${currentHouseholdId()}`; }
 
 function _authHeaders(extra) {
-  const token = _getApiToken();
+  const token = sessionToken();
   const h = { 'Content-Type': 'application/json', ...extra };
   if (token) h['Authorization'] = `Bearer ${token}`;
   return h;
@@ -35,7 +47,7 @@ function defaultAppData() {
 /** Loads this device's copy. The server's changes arrive through syncNow() in sync.js. */
 function loadAppData() {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = localStorage.getItem(ledgerKey());
     AppData = stored ? migrateAppData(JSON.parse(stored)) : defaultAppData();
   } catch (err) {
     console.warn('localStorage load failed, using defaults:', err);
@@ -88,16 +100,15 @@ function saveAppData() {
   _saveTimer = setTimeout(syncNow, 150);
 }
 
-/** @param {'ok'|'err'|'auth'|'limited'|'locked'|'offline'} type */
+/** @param {'ok'|'err'|'auth'|'gone'|'offline'} type */
 function _flashSave(type) {
   const el = document.getElementById('savemsg');
   if (!el) return;
   const msgs = {
     ok:      '✓ Saved',
     err:     '⚠ Save failed',
-    auth:    '⚠ Sync needs access code',
-    limited: '⚠ Too many wrong access codes, try again later',
-    locked:  '⚠ Server is locked: access code not set up',
+    auth:    '⚠ Please sign in again to sync',
+    gone:    '⚠ You are no longer in this household',
     offline: 'Saved on this device, will sync later',
   };
   el.textContent = msgs[type];
@@ -115,12 +126,15 @@ function _flashSave(type) {
  */
 function logTransaction(entry) {
   const id = uid();
+  const me = currentAccount();
   AppData.ledger.push({
     id,
     billId:   null,
     incomeId: null,
     note:     '',
     category: '',
+    // Who added it, so a shared household can see who did what
+    ...(me ? { by: { id: me.id, name: me.name } } : {}),
     ...entry,
   });
   saveAppData();

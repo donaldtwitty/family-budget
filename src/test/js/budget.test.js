@@ -12,12 +12,18 @@ const { randomUUID } = require('node:crypto');
 const JS = path.join(__dirname, '../../main/resources/static/js');
 const source = ['data', 'utils', 'state', 'sync', 'schedule'].map((f) => fs.readFileSync(path.join(JS, `${f}.js`), 'utf8')).join('\n');
 
-/** A stand-in for BudgetController: refuses saves from anyone who is out of date. */
+/**
+ * A stand-in for BudgetController: one household ('home') whose members hold the session 'S',
+ * and it refuses saves from anyone who is out of date.
+ */
 class Server {
-  constructor() { this.data = null; this.rev = 'none'; this.online = true; this.loseReply = false; }
+  constructor() { this.data = null; this.rev = 'none'; this.online = true; this.loseReply = false; this.urls = []; }
   async fetch(url, { method = 'GET', headers, body }) {
     if (!this.online) throw new Error('offline');
+    this.urls.push(url);
     const reply = (status, data) => ({ status, headers: { get: () => this.rev }, json: async () => JSON.parse(data ?? 'null') });
+    if (headers.Authorization !== 'Bearer S') return reply(401);
+    if (url !== '/api/households/home/data') return reply(404);
     if (method === 'GET') return this.data ? reply(200, this.data) : reply(204);
     if (headers['X-Budget-Revision'] !== this.rev) return reply(409, this.data);
     this.data = body; this.rev = randomUUID();
@@ -26,7 +32,9 @@ class Server {
   }
 }
 
-function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = {} } = {}) {
+const SIGNED_IN = { 'family-budget-session': 'S', 'family-budget-household': 'home' };
+
+function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { ...SIGNED_IN }, events = [] } = {}) {
   const clock = { now };
   class FakeDate extends Date {
     constructor(...a) { a.length ? super(...a) : super(clock.now); }
@@ -36,14 +44,15 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = {} 
     Date: FakeDate, Intl, AbortSignal, console: { warn() {}, error() {} }, confirm: () => true,
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
     document: { getElementById: () => null }, setTimeout() {}, clearTimeout() {},
-    showApiTokenModal() {}, fetch: (u, o) => server.fetch(u, o),
+    onSignedOut() { events.push('signed-out'); }, onHouseholdGone() { events.push('gone'); },
+    fetch: (u, o) => server.fetch(u, o),
   });
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
     loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
     matchBankBalance, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
-  return Object.assign(ctx.app, { clock, store, server });
+  return Object.assign(ctx.app, { clock, store, server, events });
 }
 
 const on  = (date) => ({ due: date, date });
@@ -347,17 +356,34 @@ test('one phone moves a payday while the other records it: the recording wins', 
   for (const p of [one, two]) assert.equal(p.data.income[0].when.due, '2027-01-07');
 });
 
-test('a turned-down access code is not sent again until a new one is entered', async () => {
+test('the ledger syncs to the open household only, and each household keeps its own copy on the phone', async () => {
   const server = new Server();
-  let requests = 0;
-  const fetchOnce = server.fetch.bind(server);
-  server.fetch = async (u, o) => { requests++; return { status: 401, headers: { get: () => null }, json: async () => null }; };
   const p = phone({ server });
-  p.store['family-budget-api-token'] = 'old-code';
-  assert.equal(await p.syncNow(), 'auth');
-  assert.equal(await p.syncNow(), 'auth');
-  assert.equal(requests, 1);
-  server.fetch = fetchOnce;
-  p.store['family-budget-api-token'] = 'new-code';
+  p.logTransaction({ type: 'income', name: 'Gift', amount: 25, date: '2026-12-17', accountId: 'acc1' });
   assert.equal(await p.syncNow(), 'ok');
+  assert.ok(server.urls.every((u) => u === '/api/households/home/data'));
+  assert.ok(p.store['family-budget-v5:home'].includes('Gift'));
+  assert.equal(p.store['family-budget-v5'], undefined);
+  const other = phone({ server, store: { ...p.store, 'family-budget-household': 'kids' } });
+  assert.equal(other.data.ledger.length, 0, 'another household starts from its own copy');
+});
+
+test('a phone that is signed out does not call the server; an ended sign-in asks to sign in again', async () => {
+  const server = new Server();
+  const out = phone({ server, store: {} });
+  assert.equal(await out.syncNow(), 'auth');
+  assert.equal(server.urls.length, 0);
+
+  const ended = phone({ server, store: { 'family-budget-session': 'old', 'family-budget-household': 'home' } });
+  assert.equal(await ended.syncNow(), 'auth');
+  assert.deepEqual(plain(ended.events), ['signed-out']);
+  const removed = phone({ server, store: { 'family-budget-session': 'S', 'family-budget-household': 'gone' } });
+  assert.equal(await removed.syncNow(), 'gone');
+  assert.deepEqual(plain(removed.events), ['gone']);
+});
+
+test('each entry records who added it', () => {
+  const p = phone({ store: { ...SIGNED_IN, 'family-budget-account': JSON.stringify({ id: 'u1', name: 'Donald' }) } });
+  p.logTransaction({ type: 'expense', name: 'Gas', amount: 30, date: '2026-12-17', accountId: 'acc1' });
+  assert.deepEqual(plain(p.data.ledger[0].by), { id: 'u1', name: 'Donald' });
 });

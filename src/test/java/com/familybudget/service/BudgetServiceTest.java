@@ -41,8 +41,8 @@ class BudgetServiceTest {
         entity.setData(SAMPLE_JSON);
         when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.of(entity));
 
-        assertThat(service.load().data()).isEqualTo(SAMPLE_JSON);
-        assertThat(service.load().revision()).isEqualTo("legacy"); // saved before revisions existed
+        assertThat(service.load(HOUSEHOLD).data()).isEqualTo(SAMPLE_JSON);
+        assertThat(service.load(HOUSEHOLD).revision()).isEqualTo("legacy"); // saved before revisions existed
     }
 
     @Test
@@ -50,7 +50,7 @@ class BudgetServiceTest {
     void loadData_returnsNullWhenAbsent() {
         when(repo.findByHouseholdId(HOUSEHOLD)).thenReturn(Optional.empty());
 
-        assertThat(service.load()).isEqualTo(new BudgetService.Snapshot(null, BudgetService.NO_REVISION));
+        assertThat(service.load(HOUSEHOLD)).isEqualTo(new BudgetService.Snapshot(null, BudgetService.NO_REVISION));
     }
 
     // ── saveData ──────────────────────────────────────────────────────────────
@@ -61,7 +61,7 @@ class BudgetServiceTest {
         when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.empty());
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.save(SAMPLE_JSON, "none");
+        service.save(HOUSEHOLD, SAMPLE_JSON, "none");
 
         ArgumentCaptor<AppDataEntity> captor = ArgumentCaptor.forClass(AppDataEntity.class);
         verify(repo).save(captor.capture());
@@ -80,7 +80,7 @@ class BudgetServiceTest {
         when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.of(existing));
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.save(SAMPLE_JSON, "r1");
+        service.save(HOUSEHOLD, SAMPLE_JSON, "r1");
 
         // Only one save call, and it carries the new payload
         ArgumentCaptor<AppDataEntity> captor = ArgumentCaptor.forClass(AppDataEntity.class);
@@ -91,10 +91,10 @@ class BudgetServiceTest {
     @Test
     @DisplayName("saveData throws IllegalArgumentException for null or blank input")
     void saveData_rejectsBlankPayload() {
-        assertThatThrownBy(() -> service.save(null, "none"))
+        assertThatThrownBy(() -> service.save(HOUSEHOLD, null, "none"))
             .isInstanceOf(IllegalArgumentException.class);
 
-        assertThatThrownBy(() -> service.save("   ", "none"))
+        assertThatThrownBy(() -> service.save(HOUSEHOLD, "   ", "none"))
             .isInstanceOf(IllegalArgumentException.class);
 
         // Repository should never be touched when input is invalid
@@ -108,7 +108,7 @@ class BudgetServiceTest {
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         // "{}" is non-blank — service should accept it without throwing
-        assertThatCode(() -> service.save("{}", "none")).doesNotThrowAnyException();
+        assertThatCode(() -> service.save(HOUSEHOLD, "{}", "none")).doesNotThrowAnyException();
         verify(repo).save(any());
     }
 
@@ -120,7 +120,7 @@ class BudgetServiceTest {
         existing.setRevision("r2");
         when(repo.findForUpdate(HOUSEHOLD)).thenReturn(Optional.of(existing));
 
-        BudgetService.SaveResult result = service.save("{}", "r1");
+        BudgetService.SaveResult result = service.save(HOUSEHOLD, "{}", "r1");
 
         assertThat(result.saved()).isFalse();
         assertThat(result.current()).isEqualTo(new BudgetService.Snapshot(SAMPLE_JSON, "r2"));

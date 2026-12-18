@@ -11,15 +11,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 /**
- * Handles persistence of the household AppData JSON document.
- * A single "default" household row is upserted on each save.
+ * Stores each household's ledger (the AppData JSON document), one row per household.
+ * Callers check that the person belongs to the household first.
  */
 @Service
 @Transactional
 public class BudgetService {
 
     private static final Logger log = LoggerFactory.getLogger(BudgetService.class);
-    private static final String DEFAULT_HOUSEHOLD = "default";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Revision reported when nothing has been saved yet. */
@@ -40,8 +39,8 @@ public class BudgetService {
 
     /** Returns the stored document, or a null document on first launch. */
     @Transactional(readOnly = true)
-    public Snapshot load() {
-        return snapshot(repo.findByHouseholdId(DEFAULT_HOUSEHOLD).orElse(null));
+    public Snapshot load(String householdId) {
+        return snapshot(repo.findByHouseholdId(householdId).orElse(null));
     }
 
     /**
@@ -51,7 +50,7 @@ public class BudgetService {
      * @param expectedRevision revision the caller last loaded or saved
      * @throws IllegalArgumentException if the JSON is blank or malformed
      */
-    public SaveResult save(String json, String expectedRevision) {
+    public SaveResult save(String householdId, String json, String expectedRevision) {
         if (json == null || json.isBlank()) {
             throw new IllegalArgumentException("AppData payload must not be empty");
         }
@@ -61,7 +60,7 @@ public class BudgetService {
             throw new IllegalArgumentException("AppData payload must be valid JSON");
         }
 
-        AppDataEntity entity = repo.findForUpdate(DEFAULT_HOUSEHOLD).orElse(null);
+        AppDataEntity entity = repo.findForUpdate(householdId).orElse(null);
         Snapshot current = snapshot(entity);
         if (!current.revision().equals(expectedRevision)) {
             return new SaveResult(false, current);
@@ -69,7 +68,7 @@ public class BudgetService {
 
         if (entity == null) {
             entity = new AppDataEntity();
-            entity.setHouseholdId(DEFAULT_HOUSEHOLD);
+            entity.setHouseholdId(householdId);
         }
         entity.setData(json);
         entity.setRevision(UUID.randomUUID().toString());

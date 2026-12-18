@@ -1,70 +1,54 @@
 package com.familybudget.config;
 
+import com.familybudget.auth.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 
 import java.io.IOException;
 
 /**
  * Security configuration.
  *
- * This is a single-household app: everyone in the family shares one access code,
- * set with the BUDGET_API_TOKEN environment variable and entered once per device.
- * CSRF is disabled because the API uses that header, never cookies.
- *
- * Local dev with no code set is open. In production a missing or short code
- * locks the API (503) instead of leaving the family's finances public.
+ * Each person has an account and signs in; the app then sends its session secret as
+ * "Authorization: Bearer ..." on every API call (see SessionFilter). Nothing uses cookies,
+ * so CSRF protection isn't needed. Which household's ledger someone can reach is checked
+ * by the controllers, through HouseholdService.
  */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
-    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
-    static final int MIN_TOKEN_LENGTH = 16;
+    private final AuthService auth;
 
-    private final String apiToken;
-    private final boolean open;
-    private final boolean locked;
-
-    public SecurityConfig(@Value("${budget.api.token:}") String apiToken, Environment env) {
-        boolean prod = env.acceptsProfiles(Profiles.of("prod"));
-        this.apiToken = apiToken.trim();
-        this.open     = !prod && this.apiToken.isEmpty();
-        this.locked   = prod && this.apiToken.length() < MIN_TOKEN_LENGTH;
-        if (locked) {
-            log.error("API is LOCKED: set BUDGET_API_TOKEN to a code of at least {} characters", MIN_TOKEN_LENGTH);
-        }
+    public SecurityConfig(AuthService auth) {
+        this.auth = auth;
     }
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-            .addFilterBefore(new ApiTokenFilter(locked ? "" : apiToken, open, new FailedAttempts()), UsernamePasswordAuthenticationFilter.class)
-            // Disable CSRF for stateless REST API
+            .addFilterBefore(new SessionFilter(auth), UsernamePasswordAuthenticationFilter.class)
             .csrf(AbstractHttpConfigurer::disable)
+            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-            // Stateless — no server-side sessions for API calls
-            .sessionManagement(sm ->
-                sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-
-            // Authorize requests
-            .authorizeHttpRequests(auth -> auth
-                // Health probe — always public
+            .authorizeHttpRequests(a -> a
                 .requestMatchers("/api/health").permitAll()
-                // Everything else under /api needs the household access code
+                // Signing up and in, and the links sent by email, work without a session
+                .requestMatchers(HttpMethod.GET, "/api/auth/config").permitAll()
+                .requestMatchers(HttpMethod.POST,
+                    "/api/auth/signup", "/api/auth/resend", "/api/auth/confirm", "/api/auth/signin",
+                    "/api/auth/google", "/api/auth/forgot", "/api/auth/reset", "/api/invites/preview").permitAll()
+                // Everything else under /api needs someone signed in
                 .requestMatchers("/api/**").authenticated()
                 // Static front-end assets
                 .requestMatchers(
@@ -72,24 +56,19 @@ public class SecurityConfig {
                     "/css/**", "/js/**",
                     "/icons/**", "/manifest.json", "/sw.js"
                 ).permitAll()
-                // H2 web console — local dev only.
-                // spring.h2.console.enabled=false in application-prod.properties
-                // ensures this path is never reachable in production even though
-                // it is permitted here.
+                // H2 web console — local dev only (spring.h2.console.enabled=false in production)
                 .requestMatchers("/h2-console/**").permitAll()
-                // Deny everything else
                 .anyRequest().denyAll()
             )
 
             .exceptionHandling(ex -> ex.authenticationEntryPoint((req, res, e) -> reject(req, res)))
 
-            // H2 console uses <iframe> internally — disable frame options only
-            // for the h2-console path so the rest of the app is still protected.
             .headers(headers -> headers
                 .frameOptions(fo -> fo.sameOrigin())
+                // Links with a secret in them (?reset=, ?invite=) must not leak to other sites
+                .referrerPolicy(rp -> rp.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
             )
 
-            // Disable default login page (not needed for a SPA)
             .formLogin(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable);
 
@@ -101,10 +80,8 @@ public class SecurityConfig {
             response.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
-        response.setStatus(locked ? HttpServletResponse.SC_SERVICE_UNAVAILABLE : HttpServletResponse.SC_UNAUTHORIZED);
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json");
-        response.getWriter().write(locked
-            ? "{\"error\":{\"message\":\"Server is locked until BUDGET_API_TOKEN is set\"}}"
-            : "{\"error\":{\"message\":\"Access code required\"}}");
+        response.getWriter().write("{\"code\":\"signed-out\",\"message\":\"Please sign in.\"}");
     }
 }
