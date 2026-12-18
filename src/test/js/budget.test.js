@@ -50,7 +50,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
     loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
-    matchBankBalance, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
+    matchBankBalance, paycheckPlan, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
   return Object.assign(ctx.app, { clock, store, server, events });
 }
@@ -386,4 +386,53 @@ test('each entry records who added it', () => {
   const p = phone({ store: { ...SIGNED_IN, 'family-budget-account': JSON.stringify({ id: 'u1', name: 'Donald' }) } });
   p.logTransaction({ type: 'expense', name: 'Gas', amount: 30, date: '2026-12-17', accountId: 'acc1' });
   assert.deepEqual(plain(p.data.ledger[0].by), { id: 'u1', name: 'Donald' });
+});
+
+/* ── Paycheck plan ───────────────────────────────────────── */
+
+const RENT = { id: 'rent', name: 'Rent', amount: 1200, repeat: 'monthly', day: 1, when: on('2027-01-01'), accountId: 'a' };
+
+test('each bill comes out of the last paycheck before it is due, and each check shows what is left', () => {
+  const p = at('2026-12-17', { income: [PAY], bills: [CAR, RENT] });
+  const [plan] = p.paycheckPlan(2);
+  assert.equal(plan.accountId, 'a');
+  const [now, first, second] = plan.periods;
+  assert.equal(now.date, null);
+  assert.equal(now.amount, 1000);
+  assert.deepEqual(plain(now.bills.map((b) => b.item.id)), ['car']);       // due 12-19, before payday 12-24
+  assert.equal(now.left, 600);
+  assert.equal(first.date, '2026-12-24');
+  assert.deepEqual(plain(first.bills.map((b) => [b.item.id, b.date])), [['rent', '2027-01-01']]); // before 01-07
+  assert.equal(first.left, 900 - 1200);
+  assert.equal(first.balanceAfter, 300);
+  assert.equal(second.date, '2027-01-07');
+  assert.deepEqual(plain(second.bills.map((b) => [b.item.id, b.date])), [['car', '2027-01-19']]);
+  assert.equal(second.balanceAfter, 300 + 900 - 400);
+});
+
+test('a bill set aside early moves to the paycheck before, and late bills belong to now', () => {
+  const late = { ...CAR, id: 'late', name: 'Late', when: on('2026-12-10') };
+  const p = at('2026-12-17', { income: [PAY], bills: [{ ...RENT, payFrom: 'earlier' }, late] });
+  const [{ periods: [now, first] }] = p.paycheckPlan(2);
+  assert.deepEqual(plain(now.bills.map((b) => [b.item.id, b.late, b.early])), [['late', true, false], ['rent', false, true]]);
+  assert.ok(first.bills.every((b) => b.item.id !== 'rent' || b.date !== '2027-01-01'));
+});
+
+test('each account is planned on its own, and paychecks on the same day count as one', () => {
+  const va  = { id: 'va', name: 'VA', amount: 4428.10, repeat: 'monthly', day: 1, when: on('2027-01-01'), accountId: 'b' };
+  const bah = { id: 'bah', name: 'BAH', amount: 1000, repeat: 'monthly', day: 1, when: on('2027-01-01'), accountId: 'b' };
+  const mortgage = { id: 'm', name: 'Mortgage', amount: 2421.55, repeat: 'monthly', day: 1, when: on('2027-01-01'), accountId: 'b' };
+  const p = at('2026-12-17', { income: [PAY, va, bah], bills: [CAR, mortgage] });
+  const plans = p.paycheckPlan(2);
+  assert.deepEqual(plain(plans.map((x) => x.accountId)), ['a', 'b']);
+  const b = plans[1];
+  assert.equal(b.periods[1].amount, 5428.10);
+  assert.deepEqual(plain(b.periods[1].income.map((r) => r.item.id).sort()), ['bah', 'va']);
+  assert.deepEqual(plain(b.periods[1].bills.map((x) => x.item.id)), ['m']);
+  assert.ok(plans[0].periods.every((per) => per.bills.every((x) => x.item.accountId === 'a')));
+});
+
+test('an account with no paycheck set up has no plan', () => {
+  const p = at('2026-12-17', { income: [], bills: [CAR] });
+  assert.deepEqual(plain(p.paycheckPlan()), []);
 });

@@ -870,3 +870,27 @@ button { font-family: var(--font-body); cursor: pointer; }
 .member-row__sub { font-size: 12px; color: var(--text-secondary, #6b7280); margin: 2px 0 0; word-break: break-all; }
 .member-row__actions { display: flex; flex-direction: column; align-items: flex-end; }
 .member-row__actions .auth-link { padding: 2px 0; font-size: 13px; }
+
+/* ── Paycheck plan (Scheduled tab, By paycheck) ────────────── */
+.seg { display: flex; gap: 4px; padding: 4px; background: var(--bg-muted, #f1f5f9); border-radius: var(--radius-md); margin: 4px 0 8px; }
+.seg__btn { flex: 1; padding: 8px 0; border: none; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--text-secondary); font-size: 14px; font-weight: 600; }
+.seg__btn--on { background: var(--white); color: var(--green-900); box-shadow: var(--shadow-sm); }
+.plan-card { background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px; margin-top: 12px; box-shadow: var(--shadow-sm); }
+.plan-card--now { border-left: 4px solid var(--green-700); }
+.plan-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.plan-card__when { font-size: 15px; font-weight: 700; color: var(--text-primary); margin: 0; }
+.plan-card__source { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; }
+.plan-card__amount { font-size: 17px; font-weight: 700; color: var(--green-700); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-card--now .plan-card__amount { color: var(--text-primary); }
+.plan-card .led-list { border-radius: var(--radius-sm); }
+.plan-card__none { font-size: 13px; color: var(--text-muted); margin: 0; padding: 6px 2px; }
+.plan-card__foot { display: flex; justify-content: space-between; align-items: baseline; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
+.plan-left { font-size: 18px; font-weight: 800; color: var(--green-700); font-variant-numeric: tabular-nums; }
+.plan-left--short { color: var(--red-600); }
+.plan-card__after { font-size: 12px; color: var(--text-muted); margin: 2px 0 0; text-align: right; }
+[data-theme="dark"] .seg { background: var(--bg-subtle); }
+[data-theme="dark"] .seg__btn--on { background: var(--bg-muted); color: var(--dk-accent); }
+[data-theme="dark"] .plan-card { background: var(--bg-muted); border-color: var(--border); }
+[data-theme="dark"] .plan-card__amount, [data-theme="dark"] .plan-left { color: var(--dk-accent); }
+[data-theme="dark"] .plan-card--now .plan-card__amount { color: var(--text-primary); }
+[data-theme="dark"] .plan-left--short { color: #f87171; }

@@ -332,6 +332,10 @@ document.addEventListener('click', (event) => {
     case 'change-password':    changePassword(); break;
     case 'signout-others':     signOutOthers(); break;
     case 'signout-here':       signOutThisPhone(); break;
+    case 'sched-view':
+      setScheduledView(target.dataset.view);
+      render();
+      break;
     case 'show-reset-confirm':
       showResetConfirm();
       break;

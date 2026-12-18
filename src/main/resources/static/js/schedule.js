@@ -224,6 +224,83 @@ function lowestAhead() {
   return { amount, until };
 }
 
+/* ── Paycheck plan ───────────────────────────────────────── */
+
+/**
+ * Which paycheck covers which bills, per checking account that gets paid.
+ *
+ * Each account's money is split into periods: "now" (today's balance, until the first payday)
+ * and one period per upcoming payday, until the next payday into the same account. A bill falls
+ * in the period its due date is in, so it is paid from the last paycheck before it is due. A bill
+ * marked payFrom: 'earlier' moves one period back (money set aside from the check before that).
+ * Late bills belong to "now". Paychecks landing on the same day count as one.
+ *
+ * @param {number} [checks=4] how many upcoming paychecks to show per account
+ * @returns {Array<{ accountId: string, periods: Array<{
+ *   date: string|null, income: Array<{item, date}>, amount: number,
+ *   bills: Array<{item, date, late: boolean, early: boolean}>, billTotal: number,
+ *   left: number, balanceAfter: number }> }>}
+ *   The first period of each account has date null (now); its amount is today's balance.
+ */
+function paycheckPlan(checks = 4) {
+  const today = todayISO();
+  const occurrences = (item, through) => {
+    const found = [];
+    for (let when = item.when; when && when.date <= through && found.length < 200; when = nextWhen(item, when)) {
+      found.push(when.date);
+    }
+    return found;
+  };
+  const accounts = AppData.accounts.filter((a) => accountType(a.id) === 'checking');
+  return accounts.map((acc) => {
+    const incomes = AppData.income.filter((i) => i.accountId === acc.id && i.when);
+    // Paydays from today on (a late, unrecorded paycheck counts as arriving today)
+    const byDay = new Map();
+    for (let horizon = 45; horizon <= 400 && byDay.size <= checks; horizon *= 2) {
+      byDay.clear();
+      for (const item of incomes) {
+        for (const date of occurrences(item, addDays(today, horizon))) {
+          const day = date < today ? today : date;
+          if (!byDay.has(day)) byDay.set(day, []);
+          byDay.get(day).push({ item, date });
+        }
+      }
+    }
+    const paydays = [...byDay.keys()].sort();
+    if (!paydays.length) return null;
+    const shown = paydays.slice(0, checks);
+    const end   = paydays[checks] || addDays(shown[shown.length - 1], 31);
+
+    const periods = [{ date: null, income: [], amount: realBalance(acc.id), bills: [] },
+      ...shown.map((date) => {
+        const income = byDay.get(date);
+        return { date, income, amount: income.reduce((sum, r) => sum + r.item.amount, 0), bills: [] };
+      })];
+    const periodOf = (date) => {
+      let index = 0;
+      shown.forEach((payday, i) => { if (date >= payday) index = i + 1; });
+      return index;
+    };
+    for (const item of AppData.bills.filter((b) => b.accountId === acc.id && b.when)) {
+      for (const date of occurrences(item, end).filter((d) => d < end)) {
+        const late  = date < today;
+        const early = item.payFrom === 'earlier';
+        const index = late ? 0 : Math.max(0, periodOf(date) - (early ? 1 : 0));
+        periods[index].bills.push({ item, date, late, early: early && index < periodOf(date) });
+      }
+    }
+    let balance = 0;
+    periods.forEach((p) => {
+      p.bills.sort((a, b) => a.date.localeCompare(b.date) || a.item.name.localeCompare(b.item.name));
+      p.billTotal    = p.bills.reduce((sum, b) => sum + b.item.amount, 0);
+      p.left         = p.amount - p.billTotal;
+      balance       += p.left;
+      p.balanceAfter = balance;
+    });
+    return { accountId: acc.id, periods };
+  }).filter(Boolean);
+}
+
 /** Next unpaid occurrence of each bill that is late, due today, or due within 3 days. */
 function billsDueSoon() {
   const today = todayISO();

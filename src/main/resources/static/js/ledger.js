@@ -151,8 +151,77 @@ function renderScheduled() {
       ${items.length ? `<div class="led-list">${items.map(row).join('')}</div>` : '<div class="empty-state">None yet.</div>'}
       <button class="btn btn--outline-green btn--icon mt-8" data-action="add-scheduled" data-kind="${kind}">${ICON_PLUS} ${addLabel}</button>`;
   };
-  return '<p class="sched-hint">Tap Paid or Got it when it happens, and it goes into the ledger. Tap the name to change the date or amount.</p>'
+  const view = scheduledView();
+  const toggle = `
+    <div class="seg" role="group" aria-label="Show scheduled items">
+      <button class="seg__btn${view === 'paycheck' ? ' seg__btn--on' : ''}" data-action="sched-view" data-view="paycheck" aria-pressed="${view === 'paycheck'}">By paycheck</button>
+      <button class="seg__btn${view === 'date' ? ' seg__btn--on' : ''}" data-action="sched-view" data-view="date" aria-pressed="${view === 'date'}">By date</button>
+    </div>`;
+  if (view === 'paycheck') {
+    return toggle + '<p class="sched-hint">Each bill comes out of the last paycheck before it\'s due. Tap a bill to change it.</p>'
+      + _renderPaycheckPlan();
+  }
+  return toggle + '<p class="sched-hint">Tap Paid or Got it when it happens, and it goes into the ledger. Tap the name to change the date or amount.</p>'
     + section('income', 'Money coming in', 'Add a paycheck') + section('bill', 'Bills', 'Add a bill');
+}
+
+/* ── Paycheck plan ───────────────────────────────────────── */
+
+const SCHED_VIEW_KEY = 'family-budget-sched-view';
+
+/** 'paycheck' (bills grouped under the check that pays them) or 'date' (one list). */
+function scheduledView() {
+  try { return localStorage.getItem(SCHED_VIEW_KEY) === 'date' ? 'date' : 'paycheck'; } catch { return 'paycheck'; }
+}
+
+function setScheduledView(view) {
+  localStorage.setItem(SCHED_VIEW_KEY, view === 'date' ? 'date' : 'paycheck');
+}
+
+function _renderPaycheckPlan() {
+  const plans = paycheckPlan(4);
+  if (!plans.length) {
+    return `<div class="empty-state">Add your paychecks under <strong>By date</strong>, then this shows which bills each paycheck covers and what's left.</div>`;
+  }
+  const many = plans.length > 1;
+  return plans.map(({ accountId, periods }) =>
+    (many ? `<p class="section-heading mt-6">${esc(_accountName(accountId))}</p>` : '')
+    + periods.map((p) => _paycheckCard(p)).join('')).join('');
+}
+
+function _paycheckCard(p) {
+  const today = todayISO();
+  const now   = p.date === null;
+  const lateIncome = !now && p.income.some((r) => r.date < today);
+  const title = now ? 'Before the next paycheck'
+    : `${p.date === today ? 'Today' : dayLabel(p.date)}${lateIncome ? ' <span class="led-late">(late)</span>' : ''}`;
+  const source = now ? 'Balance now' : p.income.map((r) => esc(r.item.name)).join(' + ');
+  const bill = ({ item, date, late, early }) => `
+    <div class="led-row">
+      <button class="led-row__main" data-action="open-upcoming" data-kind="bill" data-id="${esc(item.id)}">
+        <span class="led-row__name">${esc(item.name)}${item.auto ? ' <span class="auto-badge">AUTO</span>' : ''}</span>
+        <span class="led-row__sub">${late ? `<span class="led-late">Late, was ${dayLabel(date)}</span>` : `Due ${date === today ? 'today' : dayLabel(date)}`}${early ? ' · set aside early' : ''}</span>
+      </button>
+      <span class="led-row__nums">${_money(item.amount, false)}</span>
+      ${item.when && item.when.date === date ? _doneButton('bill', item) : '<span class="led-done led-done--none"></span>'}
+    </div>`;
+  const left = `<span class="plan-left${p.left < 0 ? ' plan-left--short' : ''}">${fmt(p.left)}</span>`;
+  return `
+    <div class="plan-card${now ? ' plan-card--now' : ''}">
+      <div class="plan-card__head">
+        <div>
+          <p class="plan-card__when">${now ? '' : 'Paycheck · '}${title}</p>
+          <p class="plan-card__source">${source}</p>
+        </div>
+        <span class="plan-card__amount">${now ? fmt(p.amount) : '+' + fmt(p.amount)}</span>
+      </div>
+      ${p.bills.length ? `<div class="led-list">${p.bills.map(bill).join('')}</div>`
+        : `<p class="plan-card__none">${now ? 'No bills due before then.' : 'No bills due from this check.'}</p>`}
+      <div class="plan-card__foot">
+        <span>${now ? 'Left before payday' : 'Left from this check'}</span>${left}
+      </div>
+      ${now ? '' : `<p class="plan-card__after">Account after these bills: ${fmt(p.balanceAfter)}</p>`}
+    </div>`;
 }
 
 /* ── More screen ─────────────────────────────────────────── */
@@ -357,6 +426,10 @@ function showScheduledForm(kind, id) {
     <div id="f-day2-wrap" hidden><label class="form-label" for="f-day2">Other day of the month (1–31)</label><input id="f-day2" class="form-input" type="number" min="1" max="31" value="${item?.day2 || ''}" /></div>
     <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(item?.accountId || AppData.accounts[0].id)}</select></div>
     ${isIn ? '' : `
+      <div><label class="form-label" for="f-payfrom">Comes out of</label><select id="f-payfrom" class="form-input">
+        <option value="">The last paycheck before it's due</option>
+        <option value="earlier"${item?.payFrom === 'earlier' ? ' selected' : ''}>The paycheck before that (set aside early)</option>
+      </select></div>
       <div><label class="form-label" for="f-cat">Category</label><select id="f-cat" class="form-input">${cats.map((c) => `<option value="${esc(c)}"${c === item?.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
       ${debts ? `<div><label class="form-label" for="f-debt">Pays down a debt</label><select id="f-debt" class="form-input"><option value="">No</option>${debts}</select></div>` : ''}
       <label class="form-checkbox"><input id="f-auto" type="checkbox" ${item?.auto ? 'checked' : ''} /> Paid automatically by the bank</label>`}
@@ -379,7 +452,7 @@ function saveScheduled(kind, id) {
     delete schedule.day;
   }
   const fields = { name, amount, accountId: val('f-account'), ...schedule };
-  if (kind === 'bill') Object.assign(fields, { cat: val('f-cat'), debtId: val('f-debt') || null, auto: checkVal('f-auto') });
+  if (kind === 'bill') Object.assign(fields, { cat: val('f-cat'), debtId: val('f-debt') || null, auto: checkVal('f-auto'), payFrom: val('f-payfrom') || null });
   if (item) _updateScheduled(kind, id, fields);
   else scheduleList(kind).push({ id: uid(), ...fields });
   saveAppData();
