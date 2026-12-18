@@ -128,6 +128,66 @@ function recordScheduled(kind, item, { amount, date, note = '', accountId, name,
   return logTransaction(entry);
 }
 
+/* ── Catching the same money entered twice ───────────────── */
+
+const MATCH_DAYS = 10;
+
+/** True when two names are the same apart from case, spaces and punctuation, or one contains the other. */
+function sameName(a, b) {
+  const clean = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const x = clean(a), y = clean(b);
+  if (!x || !y) return false;
+  return x === y || (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x)));
+}
+
+function _daysApart(a, b) { return Math.abs(parseISO(a) - parseISO(b)) / 86400000; }
+
+/**
+ * A scheduled paycheck or bill that something just entered by hand probably is:
+ * same account, next date within 10 days, and the same name or the same amount.
+ * A name match wins over an amount match, then the nearest date.
+ * @param {'income'|'bill'} kind
+ * @returns {object|null} the scheduled item
+ */
+function findScheduledMatch(kind, { name, amount, date, accountId }) {
+  const found = scheduleList(kind)
+    .filter((i) => i.when && i.accountId === accountId && _daysApart(i.when.date, date) <= MATCH_DAYS)
+    .map((i) => ({ i, named: sameName(i.name, name), same: Math.abs(i.amount - amount) < 0.005 }))
+    .filter((m) => m.named || m.same)
+    .sort((a, b) => (b.named - a.named) || (_daysApart(a.i.when.date, date) - _daysApart(b.i.when.date, date)));
+  return found.length ? found[0].i : null;
+}
+
+/**
+ * A ledger entry already recorded for a paycheck or bill that is about to be scheduled:
+ * same account, same name, within 10 days of its first date, and not already tied to another item.
+ * @param {'income'|'bill'} kind
+ * @returns {object|null} the ledger entry
+ */
+function findRecordedMatch(kind, { name, date, accountId }) {
+  const types = kind === 'income' ? ['income'] : ['expense', 'bill'];
+  return AppData.ledger
+    .filter((e) => types.includes(e.type) && e.accountId === accountId && !e.billId && !e.incomeId
+      && sameName(e.name, name) && _daysApart(e.date, date) <= MATCH_DAYS)
+    .sort((a, b) => _daysApart(a.date, date) - _daysApart(b.date, date))[0] || null;
+}
+
+/**
+ * Schedules an item whose occurrence was already recorded by hand: ties that entry to it
+ * and starts the item after it. A one-time item needs nothing more, so it isn't added.
+ * @returns {object|null} the item added, or null
+ */
+function scheduleAfterRecorded(kind, item, entry) {
+  const key = kind === 'income' ? 'incomeId' : 'billId';
+  AppData.ledger = AppData.ledger.map((e) => e.id === entry.id ? { ...e, [key]: item.id } : e);
+  if (item.repeat === 'once') return null;
+  let when = item.when;
+  for (let n = 0; when && when.date <= entry.date && n < 400; n++) when = nextWhen(item, when);
+  const added = { ...item, when };
+  scheduleList(kind).push(added);
+  return added;
+}
+
 /** Passes over the next occurrence without recording anything. */
 function skipScheduled(kind, item) {
   _updateScheduled(kind, item.id, { when: nextWhen(item, item.when) });

@@ -925,3 +925,15 @@ button { font-family: var(--font-body); cursor: pointer; }
 [data-theme="dark"] .type-pick__btn--out.is-on .type-pick__icon      { background: #dc2626; color: #fff; }
 [data-theme="dark"] .type-pick__btn--in.is-on .type-pick__icon       { background: var(--green-500); color: #fff; }
 [data-theme="dark"] .type-pick__btn--transfer.is-on .type-pick__icon { background: #2563eb; color: #fff; }
+
+/* ── "Is this the scheduled one?" ─────────────────────────── */
+.match-text { font-size: 15px; line-height: 1.5; color: var(--text-primary); margin: 0; }
+
+/* ── Ledger: due now ───────────────────────────────────────── */
+.due-now { margin-bottom: 14px; }
+.due-now__title { font-size: 13px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; margin: 0 2px 6px; }
+.due-now .led-list { border-color: var(--green-700); border-width: 1.5px; }
+.due-now__hint { font-size: 12px; color: var(--text-muted); margin: 6px 2px 0; }
+.plan-add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.plan-add .btn { margin: 0; }
+[data-theme="dark"] .due-now .led-list { border-color: var(--dk-accent); }

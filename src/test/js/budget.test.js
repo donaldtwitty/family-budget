@@ -50,7 +50,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
     loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
-    matchBankBalance, paycheckPlan, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
+    matchBankBalance, paycheckPlan, sameName, findScheduledMatch, findRecordedMatch, scheduleAfterRecorded, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
   return Object.assign(ctx.app, { clock, store, server, events });
 }
@@ -472,4 +472,39 @@ test('an account with bills but no paycheck counts the next 30 days; one with no
   assert.equal(lows.length, 1);
   assert.equal(lows[0].until, null);
   assert.equal(lows[0].amount, 1000 - 400);
+});
+
+/* ── Same money entered twice ────────────────────────────── */
+
+test('names match apart from case and punctuation, or when one contains the other', () => {
+  const p = at('2026-12-17', {});
+  assert.ok(p.sameName('AFS Paycheck', 'afs paycheck'));
+  assert.ok(p.sameName('AT&T', 'AT&T Mobile'));
+  assert.ok(!p.sameName('Citi', 'Spotify'));
+  assert.ok(!p.sameName('', 'Rent'));
+});
+
+test('a paycheck entered by hand is matched to the scheduled one in the same account', () => {
+  const p = at('2026-12-21', { income: [PAY] });          // PAY is due 12-24 into account a
+  const match = (o) => p.findScheduledMatch('income', { accountId: 'a', date: '2026-12-21', amount: 1, ...o });
+  assert.equal(match({ name: 'Paycheck' })?.id, PAY.id);  // by name, even with another amount
+  assert.equal(match({ name: 'Work', amount: PAY.amount })?.id, PAY.id); // by amount
+  assert.equal(match({ name: 'Work' }), null);
+  assert.equal(match({ name: 'Paycheck', accountId: 'b' }), null);
+  assert.equal(match({ name: 'Paycheck', date: '2026-11-01' }), null); // too far from its date
+});
+
+test('scheduling something already recorded ties the entry to it and starts after it', () => {
+  const p = at('2026-12-17', { income: [], bills: [] });
+  p.logTransaction({ type: 'income', name: 'AFS Paycheck', amount: 3193.43, date: '2026-12-17', category: 'Income', accountId: 'a' });
+  const recorded = p.findRecordedMatch('income', { name: 'afs paycheck', date: '2026-12-17', accountId: 'a' });
+  assert.equal(recorded.amount, 3193.43);
+  const item = { id: 'afs', name: 'AFS Paycheck', amount: 2545.48, repeat: 'semimonthly', day: 6, day2: 17, when: on('2026-12-17'), accountId: 'a' };
+  const added = p.scheduleAfterRecorded('income', item, recorded);
+  assert.equal(added.when.date, '2027-01-06');
+  assert.equal(p.data.ledger.find((e) => e.id === recorded.id).incomeId, 'afs');
+  assert.equal(p.findRecordedMatch('income', { name: 'AFS Paycheck', date: '2026-12-17', accountId: 'a' }), null); // already tied
+  const once = p.scheduleAfterRecorded('income', { ...item, id: 'x', repeat: 'once' }, recorded);
+  assert.equal(once, null);
+  assert.equal(p.data.income.length, 1);
 });

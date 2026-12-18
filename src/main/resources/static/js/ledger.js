@@ -28,7 +28,7 @@ function updateHeader() {
   const LOW_ROWS = 3;
   const lowRow = (r) => `
     <div class="hdr-low__row">
-      <span>${esc(_accountName(r.accountId))}<span class="hdr-low__date">${r.until ? `before ${shortDate(parseISO(r.until))}` : 'next 30 days'}</span></span>
+      <span>${esc(_accountName(r.accountId))}<span class="hdr-low__date">${r.until ? (r.until === todayISO() ? 'before today' : `before ${shortDate(parseISO(r.until))}`) : 'next 30 days'}</span></span>
       <strong class="${r.amount < 0 ? 'hdr-fig__value--low' : ''}">${fmt(r.amount)}</strong>
     </div>`;
   const lowest = lows.length ? `
@@ -133,8 +133,39 @@ function renderLedger() {
 
   return `
     ${isNew ? _startCard() : ''}
+    ${_dueNowCard()}
     ${past ? `<div class="led-list">${past}</div>` : '<div class="empty-state">No entries yet. Tap + to add one.</div>'}
     ${rows.length > ledgerLimit ? '<button class="led-more" data-action="older-entries">Show older entries</button>' : ''}`;
+}
+
+/**
+ * Paychecks and bills due today or late, at the top of the ledger, so recording one
+ * is a single tap and there's no need to add it again with +.
+ */
+function _dueNowCard() {
+  const today = todayISO();
+  const due = ['income', 'bill'].flatMap((kind) => scheduleList(kind)
+    .filter((i) => i.when && i.when.date <= today).map((item) => ({ kind, item })))
+    .sort((a, b) => (a.kind === 'income' ? 0 : 1) - (b.kind === 'income' ? 0 : 1) || a.item.when.date.localeCompare(b.item.when.date));
+  if (!due.length) return '';
+  const row = ({ kind, item }) => {
+    const late = item.when.date < today;
+    return `
+      <div class="led-row">
+        <button class="led-row__main" data-action="open-upcoming" data-kind="${kind}" data-id="${esc(item.id)}">
+          <span class="led-row__name">${esc(item.name)}${item.auto ? ' <span class="auto-badge">AUTO</span>' : ''}</span>
+          <span class="led-row__sub">${late ? `<span class="led-late">Late, was ${dayLabel(item.when.date)}</span>` : 'Due today'} · ${esc(_accountName(item.accountId))}</span>
+        </button>
+        <span class="led-row__nums">${_money(item.amount, kind === 'income')}</span>
+        ${_doneButton(kind, item)}
+      </div>`;
+  };
+  return `
+    <div class="due-now">
+      <p class="due-now__title">Due now</p>
+      <div class="led-list">${due.map(row).join('')}</div>
+      <p class="due-now__hint">Different amount? Tap the name first.</p>
+    </div>`;
 }
 
 /* ── Scheduled screen ────────────────────────────────────── */
@@ -192,15 +223,27 @@ function setScheduledView(view) {
   localStorage.setItem(SCHED_VIEW_KEY, view === 'date' ? 'date' : 'paycheck');
 }
 
+let planChecks = 2;
+
+function showMorePaychecks() { planChecks += 2; }
+
 function _renderPaycheckPlan() {
-  const plans = paycheckPlan(4);
+  const add = `
+    <div class="plan-add">
+      <button class="btn btn--outline-green btn--icon" data-action="add-scheduled" data-kind="income">${ICON_PLUS} Add a paycheck</button>
+      <button class="btn btn--outline-green btn--icon" data-action="add-scheduled" data-kind="bill">${ICON_PLUS} Add a bill</button>
+    </div>`;
+  const plans = paycheckPlan(planChecks + 1);
   if (!plans.length) {
-    return `<div class="empty-state">Add your paychecks under <strong>By date</strong>, then this shows which bills each paycheck covers and what's left.</div>`;
+    return `<div class="empty-state">Add your paycheck and it shows which bills each paycheck covers and what's left.</div>` + add;
   }
   const many = plans.length > 1;
+  const more = plans.some((p) => p.periods.length > planChecks + 1);
   return plans.map(({ accountId, periods }) =>
     (many ? `<p class="section-heading mt-6">${esc(_accountName(accountId))}</p>` : '')
-    + periods.map((p) => _paycheckCard(p)).join('')).join('');
+    + periods.slice(0, planChecks + 1).map((p) => _paycheckCard(p)).join('')).join('')
+    + (more ? '<button class="led-more" data-action="more-paychecks">Show more paychecks</button>' : '')
+    + add;
 }
 
 function _paycheckCard(p) {
@@ -319,19 +362,14 @@ function showEntryForm(dir = 'out', draft = {}) {
       <div><label class="form-label" for="f-date">Date</label><input id="f-date" class="form-input" type="date" value="${esc(draft.date || todayISO())}" /></div>
     </div>
     ${isOut ? `<div><label class="form-label" for="f-category">Category</label><select id="f-category" class="form-input">${_spendCatOptions(draft.category)}</select></div>` : ''}
-    <div class="form-grid-2">
-      <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(draft.accountId || AppData.accounts[0].id)}</select></div>
-      <div><label class="form-label" for="f-repeat">Repeats</label><select id="f-repeat" class="form-input">${_repeatOptions(draft.repeat || 'once')}</select></div>
-    </div>
-    <div id="f-day2-wrap" hidden><label class="form-label" for="f-day2">Other day of the month (1–31)</label><input id="f-day2" class="form-input" type="number" min="1" max="31" value="${esc(draft.day2 || '')}" /></div>
+    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(draft.accountId || AppData.accounts[0].id)}</select></div>
     <div><label class="form-label" for="f-note">Note <span class="form-hint-inline">(optional)</span></label><input id="f-note" class="form-input" type="text" value="${esc(draft.note || '')}" autocomplete="off" /></div>
-    <p class="sync-note">A future date goes on the Scheduled tab until you mark it ${isOut ? 'paid' : 'received'}.</p>
     <button class="btn btn--primary" data-action="save-entry" data-dir="${dir}">Save</button>
+    <button class="btn btn--subtle" data-action="add-scheduled" data-kind="${isOut ? 'bill' : 'income'}">${isOut ? 'A bill that repeats? Set it up instead' : 'A paycheck that repeats? Set it up instead'}</button>
     ${isOut ? `
       <button class="btn btn--subtle" data-action="start-receipt-scan">Scan a receipt instead</button>
       <button class="btn btn--subtle" data-action="add-custom-cat">Add a category</button>` : ''}
   `);
-  _watchRepeat();
 }
 
 /** Shows the second day box only for "twice a month". */
@@ -345,7 +383,7 @@ function _watchRepeat() {
 function switchEntryDir(dir) {
   showEntryForm(dir, {
     name: val('f-name'), amount: val('f-amount'), date: val('f-date'), category: val('f-category'),
-    accountId: val('f-account'), repeat: val('f-repeat'), day2: val('f-day2'), note: val('f-note'),
+    accountId: val('f-account'), note: val('f-note'),
   });
 }
 
@@ -367,11 +405,21 @@ function saveEntry(dir) {
   const accountId = val('f-account'), category = val('f-category');
   if (!name || amount <= 0) { alert('Please enter a name and an amount.'); return; }
   if (dir === 'out' && !category) { alert('Please choose a category.'); return; }
-  const schedule = _readSchedule();
-  if (!schedule) return;
-  const date = schedule.when?.date;
-  const happened = date && date <= todayISO();
+  const date = val('f-date');
+  if (!date) { alert('Please choose a date.'); return; }
+  // A future date is a one-off planned ahead: it waits on the Scheduled tab until it happens
+  const schedule = { repeat: 'once', when: { due: date, date }, day: parseISO(date).getDate() };
+  const happened = date <= todayISO();
+  const entry = { dir, name, amount, note, accountId, category, schedule, date, happened };
 
+  // Something that already happened may be a paycheck or bill that is waiting on the Scheduled tab
+  const kind  = dir === 'out' ? 'bill' : 'income';
+  const match = happened && findScheduledMatch(kind, { name, amount, date, accountId });
+  if (match) { _askSameAsScheduled(kind, match, entry); return; }
+  _finishEntry(entry);
+}
+
+function _finishEntry({ dir, name, amount, note, accountId, category, schedule, date, happened }) {
   if (schedule.repeat === 'once' && happened) {
     logTransaction(dir === 'out'
       ? { type: 'expense', name, amount, date, category, accountId, note }
@@ -383,6 +431,59 @@ function saveEntry(dir) {
     scheduleList(kind).push(item);
     if (happened) recordScheduled(kind, item, { amount, date, note });
     else saveAppData();
+  }
+  hideModal();
+}
+
+/* ── "Is this the same one?" ─────────────────────────────── */
+
+let _pendingMatch = null;
+
+/** Entering by hand something that looks like a scheduled paycheck or bill: ask before adding it twice. */
+function _askSameAsScheduled(kind, item, entry) {
+  _pendingMatch = { type: 'entry', kind, item, entry };
+  const isIn = kind === 'income';
+  showModal('Is this the scheduled one?', `
+    <p class="match-text">You have <strong>${esc(item.name)}</strong> scheduled for ${dayLabel(item.when.date)} (${fmt(item.amount)}).
+      Is this ${fmt(entry.amount)} ${isIn ? 'that paycheck' : 'that bill'}?</p>
+    <button class="btn btn--primary" data-action="resolve-match" data-choice="yes">Yes, mark it ${isIn ? 'received' : 'paid'}</button>
+    <button class="btn btn--subtle" data-action="resolve-match" data-choice="no">No, it's something else</button>
+    <p class="sync-note">Either way, ${fmt(entry.amount)} goes into the ledger once.</p>`);
+}
+
+/** Scheduling something that was already entered by hand: ask before counting it twice. */
+function _askAlreadyRecorded(kind, item, recorded) {
+  _pendingMatch = { type: 'scheduled', kind, item, recorded };
+  const isIn = kind === 'income';
+  const once = item.repeat === 'once';
+  showModal('Already in the ledger?', `
+    <p class="match-text"><strong>${esc(recorded.name)}</strong> ${isIn ? '+' : '−'}${fmt(recorded.amount)} was already recorded on ${dayLabel(recorded.date)}.
+      Is that this ${isIn ? 'paycheck' : 'bill'}?</p>
+    <button class="btn btn--primary" data-action="resolve-match" data-choice="yes">${once ? "Yes, don't add it again" : `Yes, start with the next one`}</button>
+    <button class="btn btn--subtle" data-action="resolve-match" data-choice="no">No, add it as well</button>`);
+}
+
+function resolveMatch(choice) {
+  const m = _pendingMatch;
+  _pendingMatch = null;
+  if (!m) { hideModal(); return; }
+  const same = choice === 'yes';
+  if (m.type === 'entry') {
+    if (same) {
+      const { amount, date, note } = m.entry;
+      recordScheduled(m.kind, m.item, { amount, date, note });
+      hideModal();
+    } else {
+      _finishEntry(m.entry);
+    }
+    return;
+  }
+  if (same) {
+    scheduleAfterRecorded(m.kind, m.item, m.recorded);
+    saveAppData();
+  } else {
+    scheduleList(m.kind).push(m.item);
+    saveAppData();
   }
   hideModal();
 }
@@ -487,7 +588,12 @@ function saveScheduled(kind, id) {
   const fields = { name, amount, accountId: val('f-account'), ...schedule };
   if (kind === 'bill') Object.assign(fields, { cat: val('f-cat') || 'Other Bill', debtId: val('f-debt') || null, auto: checkVal('f-auto'), payFrom: val('f-payfrom') || null });
   if (item) _updateScheduled(kind, id, fields);
-  else scheduleList(kind).push({ id: uid(), ...fields });
+  else {
+    const added = { id: uid(), ...fields };
+    const recorded = added.when && findRecordedMatch(kind, { name, date: added.when.date, accountId: added.accountId });
+    if (recorded) { _askAlreadyRecorded(kind, added, recorded); return; }
+    scheduleList(kind).push(added);
+  }
   saveAppData();
   hideModal();
 }

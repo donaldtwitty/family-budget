@@ -123,6 +123,8 @@ document.addEventListener('click', (event) => {
     case 'add-entry':        showEntryForm(); break;
     case 'entry-dir':        switchEntryDir(target.dataset.dir); break;
     case 'save-entry':       saveEntry(target.dataset.dir); render(); break;
+    case 'more-paychecks':   showMorePaychecks(); render(); break;
+    case 'resolve-match':    resolveMatch(target.dataset.choice); render(); break;
     case 'edit-entry':       showEditEntry(id); break;
     case 'save-entry-edit':  saveEntryEdit(id); render(); break;
     case 'del-entry':        deleteTransaction(id); hideModal(); render(); break;
@@ -136,7 +138,15 @@ document.addEventListener('click', (event) => {
     case 'record-upcoming':  recordUpcoming(kind, id); render(); break;
     case 'move-upcoming':    moveUpcoming(kind, id); render(); break;
     case 'skip-upcoming':    skipUpcoming(kind, id); render(); break;
-    case 'add-scheduled':    showScheduledForm(kind, null); break;
+    case 'add-scheduled': {
+      // From the + form, keep what was already typed
+      const typed = { name: val('f-name'), amount: val('f-amount'), account: val('f-account') };
+      showScheduledForm(kind, null);
+      if (typed.name) document.getElementById('f-name').value = typed.name;
+      if (typed.amount) document.getElementById('f-amount').value = typed.amount;
+      if (typed.account) document.getElementById('f-account').value = typed.account;
+      break;
+    }
     case 'edit-scheduled':   showScheduledForm(kind, id); break;
     case 'save-scheduled':   saveScheduled(kind, id); render(); break;
     case 'del-scheduled':    deleteScheduled(kind, id); render(); break;
