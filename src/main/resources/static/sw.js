@@ -3,13 +3,17 @@
  * Caches all app shell files on install; serves from cache first.
  */
 
-const CACHE_NAME = 'family-budget-v24';
+const CACHE_NAME = 'family-budget-v25';
 
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icons/icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon.png',
+  './icons/favicon-32.png',
   './css/styles.css',
   './js/data.js',
   './js/utils.js',
