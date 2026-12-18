@@ -264,9 +264,20 @@ function _repeatOptions(sel) {
   return Object.entries(REPEATS).map(([k, label]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${label}</option>`).join('');
 }
 
+/**
+ * Category choices for money going out, grouped as Bills, Everyday spending and Your categories.
+ * A category no longer on the list (an older one) stays as a choice so nothing changes by itself.
+ */
 function _spendCatOptions(sel) {
-  return '<option value="">Choose…</option>' + allSpendingCategories().map((c) =>
-    `<option value="${esc(c.name)}"${c.name === sel ? ' selected' : ''}>${esc(catDisplayName(c.name))}</option>`).join('');
+  const cats = allSpendingCategories();
+  const option = (c) => `<option value="${esc(c.name)}"${c.name === sel ? ' selected' : ''}>${esc(catDisplayName(c.name))}</option>`;
+  const group = (key, label) => {
+    const list = cats.filter((c) => c.group === key);
+    return list.length ? `<optgroup label="${label}">${list.map(option).join('')}</optgroup>` : '';
+  };
+  const kept = sel && !cats.some((c) => c.name === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)}</option>` : '';
+  return `<option value="">Choose…</option>${kept}`
+    + group('bills', 'Bills') + group('everyday', 'Everyday spending') + group('custom', 'Your categories');
 }
 
 /** @param {'out'|'in'} dir @param {object} [draft] values to keep when switching direction */
@@ -424,8 +435,6 @@ function showScheduledForm(kind, id) {
   const isIn  = kind === 'income';
   const attrs = `data-kind="${kind}" data-id="${esc(item?.id || '')}"`;
   const debts = AppData.debts.map((d) => `<option value="${esc(d.id)}"${item?.debtId === d.id ? ' selected' : ''}>${esc(d.name)} (${fmt(d.balance)})</option>`).join('');
-  const cats  = allBillCategories();
-  if (item?.cat && !cats.includes(item.cat)) cats.unshift(item.cat);
   showModal(`${item ? 'Edit' : 'Add'} ${isIn ? 'paycheck' : 'bill'}`, `
     <div><label class="form-label" for="f-name">Name</label><input id="f-name" class="form-input" type="text" value="${esc(item?.name || '')}" placeholder="${isIn ? 'e.g. Paycheck' : 'e.g. Electric'}" autocomplete="off" /></div>
     <div class="form-grid-2">
@@ -440,7 +449,7 @@ function showScheduledForm(kind, id) {
         <option value="">The last paycheck before it's due</option>
         <option value="earlier"${item?.payFrom === 'earlier' ? ' selected' : ''}>The paycheck before that (set aside early)</option>
       </select></div>
-      <div><label class="form-label" for="f-cat">Category</label><select id="f-cat" class="form-input">${cats.map((c) => `<option value="${esc(c)}"${c === item?.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div><label class="form-label" for="f-cat">Category</label><select id="f-cat" class="form-input">${_spendCatOptions(item?.cat)}</select></div>
       ${debts ? `<div><label class="form-label" for="f-debt">Pays down a debt</label><select id="f-debt" class="form-input"><option value="">No</option>${debts}</select></div>` : ''}
       <label class="form-checkbox"><input id="f-auto" type="checkbox" ${item?.auto ? 'checked' : ''} /> Paid automatically by the bank</label>`}
     <button class="btn btn--primary" data-action="save-scheduled" ${attrs}>Save</button>
@@ -462,7 +471,7 @@ function saveScheduled(kind, id) {
     delete schedule.day;
   }
   const fields = { name, amount, accountId: val('f-account'), ...schedule };
-  if (kind === 'bill') Object.assign(fields, { cat: val('f-cat'), debtId: val('f-debt') || null, auto: checkVal('f-auto'), payFrom: val('f-payfrom') || null });
+  if (kind === 'bill') Object.assign(fields, { cat: val('f-cat') || 'Other Bill', debtId: val('f-debt') || null, auto: checkVal('f-auto'), payFrom: val('f-payfrom') || null });
   if (item) _updateScheduled(kind, id, fields);
   else scheduleList(kind).push({ id: uid(), ...fields });
   saveAppData();

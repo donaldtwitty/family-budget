@@ -50,7 +50,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
     loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
-    matchBankBalance, paycheckPlan, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
+    matchBankBalance, paycheckPlan, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
   return Object.assign(ctx.app, { clock, store, server, events });
 }
@@ -435,4 +435,19 @@ test('each account is planned on its own, and paychecks on the same day count as
 test('an account with no paycheck set up has no plan', () => {
   const p = at('2026-12-17', { income: [], bills: [CAR] });
   assert.deepEqual(plain(p.paycheckPlan()), []);
+});
+
+/* ── Categories ──────────────────────────────────────────── */
+
+test('one category list: bills, then everyday spending, then the household\'s own', () => {
+  const p = at('2026-12-17', { customCategories: [{ name: 'Car Repairs', emoji: 'x' }], customBillCategories: ['Water Softener'] });
+  const cats = p.allSpendingCategories();
+  const groupOf = (n) => cats.find((c) => c.name === n)?.group;
+  assert.equal(groupOf('Car Payment'), 'bills');
+  assert.equal(groupOf('Water'), 'bills');
+  assert.equal(groupOf('Groceries'), 'everyday');
+  assert.equal(groupOf('Car Repairs'), 'custom');
+  assert.equal(groupOf('Water Softener'), 'custom');
+  assert.equal(new Set(cats.map((c) => c.name)).size, cats.length);
+  assert.equal(p.catDisplayName('Gas'), 'Gas / Fuel');
 });

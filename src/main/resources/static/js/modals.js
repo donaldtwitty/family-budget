@@ -478,7 +478,8 @@ function exportLedgerCsv() {
 /* ── Budget Settings ─────────────────────────────────────── */
 
 function showBudgetSettingsModal() {
-  const cats = allSpendingCategories().map((c) => {
+  // Bills are set amounts already; limits are for everyday spending
+  const cats = allSpendingCategories().filter((c) => c.group !== 'bills').map((c) => {
     const safeId  = `budget-${c.name.replace(/\s+/g, '-')}`;
     const isOther = c.name === 'Other';
     const label   = isOther

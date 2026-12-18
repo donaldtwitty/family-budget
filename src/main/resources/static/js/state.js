@@ -295,16 +295,22 @@ function spendingStreakDays() {
  */
 function catDisplayName(name) {
   if (name === 'Other' && AppData.otherLabel) return AppData.otherLabel;
-  return name;
+  return SPENDING_CATEGORIES.find((c) => c.name === name)?.label || name;
 }
 
-/** Built-in + custom spending categories. @returns {Array} */
+/**
+ * Every category money can go out under: bills first, then everyday spending,
+ * then the household's own. Each has a group: 'bills', 'everyday' or 'custom'.
+ * @returns {Array<{name: string, emoji: string, group: string}>}
+ */
 function allSpendingCategories() {
-  const custom = (AppData.customCategories || []).map((c) => ({ ...c, custom: true }));
-  return [...SPENDING_CATEGORIES, ...custom];
-}
-
-/** Built-in + custom bill categories. @returns {Array<string>} */
-function allBillCategories() {
-  return [...BILL_CATEGORIES, ...(AppData.customBillCategories || [])];
+  const custom = [
+    ...(AppData.customCategories || []).map((c) => ({ ...c, custom: true })),
+    ...(AppData.customBillCategories || []).map((name) => ({ name, emoji: '🧾', custom: true })),
+  ].map((c) => ({ ...c, group: 'custom' }));
+  return [
+    ...BILL_SPEND_CATEGORIES.map((c) => ({ ...c, group: 'bills' })),
+    ...SPENDING_CATEGORIES.map((c) => ({ ...c, group: 'everyday' })),
+    ...custom,
+  ];
 }

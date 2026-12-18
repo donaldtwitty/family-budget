@@ -11,11 +11,6 @@ const ACCOUNT_COLORS = [
   '#4a1942', '#064e3b', '#1e40af', '#831843',
 ];
 
-/** Bill categories used in the Bills tab */
-const BILL_CATEGORIES = [
-  'Housing', 'Utilities', 'Debt', 'Streaming',
-  'Insurance', 'Subscription', 'Kids', 'Health', 'Home',
-];
 
 /**
  * Formats a number as USD currency.
@@ -122,7 +117,7 @@ function shortDate(d) {
  * @returns {string}
  */
 function spendEmoji(name) {
-  const builtIn = SPENDING_CATEGORIES.find((c) => c.name === name);
+  const builtIn = [...BILL_SPEND_CATEGORIES, ...SPENDING_CATEGORIES].find((c) => c.name === name);
   if (builtIn) return builtIn.emoji;
   const custom = (typeof AppData !== 'undefined' ? AppData.customCategories : null) || [];
   const found  = custom.find((c) => c.name === name);
