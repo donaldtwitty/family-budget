@@ -27,7 +27,6 @@ function _clearPin() { localStorage.removeItem(PIN_HASH_KEY); }
 function hasPinConfigured() { return !!getStoredPinHash(); }
 
 function _markUnlocked() { try { sessionStorage.setItem(PIN_SESSION_KEY, '1'); } catch {} }
-function _markLocked()   { try { sessionStorage.removeItem(PIN_SESSION_KEY); } catch {} }
 function _isUnlocked()   { try { return sessionStorage.getItem(PIN_SESSION_KEY) === '1'; } catch { return false; } }
 
 const _hex = (bytes) => Array.from(new Uint8Array(bytes)).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -237,35 +236,12 @@ function showPinSettings() {
 }
 
 /**
- * Sets up a listener that locks the app whenever the screen sleeps or the
- * user switches away from the app, but NOT on a plain page refresh.
- * pagehide fires before visibilitychange on refresh/navigation, so we use
- * it as a signal to skip the lock for that cycle.
+ * Called from app.js init. The PIN is asked for when the app starts fresh, that is after it
+ * was completely closed. Switching to another app (like the bank's) and coming back, or a
+ * page refresh, doesn't ask again: the unlock lasts as long as the app stays open.
  */
-let _lockListenerReady = false;
-function _setupSleepLock() {
-  if (_lockListenerReady) return;
-  _lockListenerReady = true;
-
-  let _refreshing = false;
-  window.addEventListener('pagehide', () => { _refreshing = true; });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      if (_refreshing) { _refreshing = false; return; } // page refresh — don't lock
-      _markLocked(); // screen sleep or app switch — lock on return
-    } else if (document.visibilityState === 'visible') {
-      _refreshing = false;
-      if (hasPinConfigured() && !_isUnlocked()) showPinScreen('unlock');
-    }
-  });
-}
-
-/** Called from app.js init */
 function initPinLock() {
-  _setupSleepLock();
-
-  if (_isUnlocked()) return; // already authenticated this session (e.g. page refresh)
+  if (_isUnlocked()) return; // still open since the last unlock
 
   if (hasPinConfigured()) {
     showPinScreen('unlock');

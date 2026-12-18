@@ -3,7 +3,7 @@
  * Caches all app shell files on install; serves from cache first.
  */
 
-const CACHE_NAME = 'family-budget-v25';
+const CACHE_NAME = 'family-budget-v26';
 
 const ASSETS = [
   './',

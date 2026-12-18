@@ -1,6 +1,6 @@
 {
   "name": "Family Budget",
-  "short_name": "Budget",
+  "short_name": "Family Budget",
   "description": "Dual-account family budget tracker with running ledger",
   "start_url": "./index.html",
   "display": "standalone",
