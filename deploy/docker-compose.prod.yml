@@ -3,7 +3,9 @@
 # and forwards it here over BodySYNC's network as "budget-app".
 # Start / update:  docker compose -f docker-compose.prod.yml up -d --build
 services:
-  db:
+  # Not called "db" or "app": BodySYNC's containers already answer to those names on the
+  # shared network, and the app would reach BodySYNC's database instead of its own.
+  budget-db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -19,16 +21,15 @@ services:
       retries: 20
     mem_limit: 384m
 
-  # Not called "app": BodySYNC's app already answers to that name on the shared network.
   budget-app:
     build: ./src
     restart: unless-stopped
     env_file: .env
     environment:
       SPRING_PROFILES_ACTIVE: prod
-      DATABASE_URL: postgresql://budget:${BUDGET_DB_PASSWORD}@db:5432/budget
+      DATABASE_URL: postgresql://budget:${BUDGET_DB_PASSWORD}@budget-db:5432/budget
     depends_on:
-      db:
+      budget-db:
         condition: service_healthy
     mem_limit: 768m
     networks:
