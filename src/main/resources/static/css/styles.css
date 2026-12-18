@@ -811,9 +811,6 @@ button { font-family: var(--font-body); cursor: pointer; }
 .led-start__title { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
 .led-start__text { font-size: 14px; color: var(--text-secondary); margin-bottom: 12px; line-height: 1.45; }
 
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border-mid); border-radius: var(--radius-sm); overflow: hidden; }
-.seg button { padding: 10px 0; background: none; border: none; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
-.seg button.active { background: var(--green-900); color: #fff; }
 
 .more-row { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 14px; background: none; border: none; border-top: 1px solid var(--border); font-size: 15px; color: var(--text-primary); text-align: left; }
 .more-row:first-child { border-top: none; }
@@ -894,3 +891,31 @@ button { font-family: var(--font-body); cursor: pointer; }
 [data-theme="dark"] .plan-card__amount, [data-theme="dark"] .plan-left { color: var(--dk-accent); }
 [data-theme="dark"] .plan-card--now .plan-card__amount { color: var(--text-primary); }
 [data-theme="dark"] .plan-left--short { color: #f87171; }
+
+/* ── Add form: money out / money in / transfer ─────────────── */
+/* One height for all three, so the choices don't move under your finger when you switch */
+.sheet:has(.type-pick) { height: 90vh; height: 90dvh; }
+.type-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.type-pick__btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  min-height: 72px; padding: 10px 4px; border-radius: var(--radius-md);
+  border: 1.5px solid var(--border); background: var(--white); color: var(--text-secondary);
+  font-size: 13px; font-weight: 700; cursor: pointer; transition: background .15s, border-color .15s, color .15s;
+}
+.type-pick__icon { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--bg-muted, #f1f5f9); }
+.type-pick__icon svg { width: 18px; height: 18px; }
+.type-pick__btn--out.is-on      { border-color: var(--red-600);   background: var(--red-100);   color: var(--red-700); }
+.type-pick__btn--in.is-on       { border-color: var(--green-700); background: var(--green-50);  color: var(--green-900); }
+.type-pick__btn--transfer.is-on { border-color: var(--navy-700);  background: var(--navy-50);   color: var(--navy-900); }
+.type-pick__btn--out.is-on .type-pick__icon      { background: var(--red-600);   color: #fff; }
+.type-pick__btn--in.is-on .type-pick__icon       { background: var(--green-700); color: #fff; }
+.type-pick__btn--transfer.is-on .type-pick__icon { background: var(--navy-700);  color: #fff; }
+.type-pick__btn:focus-visible { outline: 2px solid var(--green-700); outline-offset: 2px; }
+[data-theme="dark"] .type-pick__btn { background: var(--bg-muted); border-color: var(--border); color: var(--text-secondary); }
+[data-theme="dark"] .type-pick__icon { background: var(--bg-subtle); }
+[data-theme="dark"] .type-pick__btn--out.is-on      { background: #3b1414; border-color: #f87171; color: #fca5a5; }
+[data-theme="dark"] .type-pick__btn--in.is-on       { background: #0f2a1c; border-color: var(--dk-accent); color: var(--dk-accent); }
+[data-theme="dark"] .type-pick__btn--transfer.is-on { background: #142338; border-color: #60a5fa; color: #93c5fd; }
+[data-theme="dark"] .type-pick__btn--out.is-on .type-pick__icon      { background: #dc2626; color: #fff; }
+[data-theme="dark"] .type-pick__btn--in.is-on .type-pick__icon       { background: var(--green-500); color: #fff; }
+[data-theme="dark"] .type-pick__btn--transfer.is-on .type-pick__icon { background: #2563eb; color: #fff; }

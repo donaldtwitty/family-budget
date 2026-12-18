@@ -270,14 +270,24 @@ function _spendCatOptions(sel) {
 }
 
 /** @param {'out'|'in'} dir @param {object} [draft] values to keep when switching direction */
+/** The three big choices at the top of the Add form: money out, money in, transfer. */
+function entryTypePicker(selected) {
+  const choice = (type, label, icon, action) => `
+    <button class="type-pick__btn type-pick__btn--${type}${selected === type ? ' is-on' : ''}" aria-pressed="${selected === type}" ${action}>
+      <span class="type-pick__icon">${icon}</span><span class="type-pick__label">${label}</span>
+    </button>`;
+  return `
+    <div class="type-pick" role="group" aria-label="Type of entry">
+      ${choice('out', 'Money out', ICON_MONEY_OUT, 'data-action="entry-dir" data-dir="out"')}
+      ${choice('in', 'Money in', ICON_MONEY_IN, 'data-action="entry-dir" data-dir="in"')}
+      ${choice('transfer', 'Transfer', ICON_TRANSFER, 'data-action="show-transfer"')}
+    </div>`;
+}
+
 function showEntryForm(dir = 'out', draft = {}) {
   const isOut = dir === 'out';
   showModal('Add to ledger', `
-    <div class="seg" role="group" aria-label="Type of entry">
-      <button class="${isOut ? 'active' : ''}" aria-pressed="${isOut}" data-action="entry-dir" data-dir="out">Money out</button>
-      <button class="${isOut ? '' : 'active'}" aria-pressed="${!isOut}" data-action="entry-dir" data-dir="in">Money in</button>
-      <button aria-pressed="false" data-action="show-transfer">Transfer</button>
-    </div>
+    ${entryTypePicker(dir)}
     <div><label class="form-label" for="f-name">${isOut ? 'Paid to' : 'From'}</label><input id="f-name" class="form-input" type="text" value="${esc(draft.name || '')}" placeholder="${isOut ? 'e.g. H-E-B, Electric' : 'e.g. Paycheck'}" autocomplete="off" /></div>
     <div class="form-grid-2">
       <div><label class="form-label" for="f-amount">Amount ($)</label><input id="f-amount" class="form-input" type="number" value="${esc(draft.amount || '')}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" /></div>

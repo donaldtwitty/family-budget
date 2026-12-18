@@ -16,7 +16,7 @@ function showModal(title, bodyHtml) {
   const ov = document.getElementById('overlay');
   ov.classList.add('open');
   ov.setAttribute('aria-hidden', 'false');
-  const first = document.querySelector('#sh-body input, #sh-body select, #sh-body textarea, #sh-body button');
+  const first = document.querySelector('#sh-body input, #sh-body select, #sh-body textarea') || document.querySelector('#sh-body button');
   if (first) first.focus();
 }
 
@@ -286,14 +286,16 @@ function showUndoToast(transactionId, label) {
 
 function showTransferModal() {
   if (AppData.accounts.length < 2) { alert('Need at least two accounts to transfer between.'); return; }
-  showModal('Transfer Between Accounts', `
+  showModal('Add to ledger', `
+    ${entryTypePicker('transfer')}
+    <p class="sync-note">Moves money between your own accounts. It doesn't change the household total.</p>
     <div class="form-grid-2">
       <div><label class="form-label" for="f-from">From</label><select id="f-from" class="form-input">${accountOptions(AppData.accounts[0].id)}</select></div>
       <div><label class="form-label" for="f-to">To</label><select id="f-to" class="form-input">${accountOptions(AppData.accounts[1].id)}</select></div>
     </div>
     <div><label class="form-label" for="f-amount">Amount ($)</label><input id="f-amount" class="form-input" type="number" placeholder="0.00" min="0" step="0.01" /></div>
     <div><label class="form-label" for="f-date">Date</label><input id="f-date" class="form-input" type="date" value="${todayISO()}" /></div>
-    <button class="btn btn--primary" data-action="save-transfer">⇄ Transfer Funds</button>
+    <button class="btn btn--primary" data-action="save-transfer">Save transfer</button>
   `);
 }
 
