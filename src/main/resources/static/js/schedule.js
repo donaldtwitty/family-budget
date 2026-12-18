@@ -68,7 +68,51 @@ function nextWhen(item, when) {
     due = [0, 1].flatMap((m) => [item.day, item.day2].map((day) => _dayInMonth(when.due, m, day)))
       .filter((d) => d > when.due).sort()[0];
   }
-  return due ? { due, date: due } : null;
+  return due ? { due, date: item.changes?.[due]?.date || due } : null;
+}
+
+/* ── One occurrence changed: "this one only" ─────────────── */
+
+/**
+ * What one occurrence of a paycheck or bill is expected to be: its own amount when
+ * that one was changed, otherwise the usual amount. Occurrences are keyed by their
+ * scheduled date (when.due), so a changed date doesn't lose the change.
+ */
+function amountOn(item, when) {
+  const own = when && item.changes?.[when.due]?.amount;
+  return own > 0 ? own : item.amount;
+}
+
+/** The changes with one occurrence's entry (and any older ones) removed. */
+function _changesAfter(item, due) {
+  const out = {};
+  Object.entries(item.changes || {}).forEach(([key, value]) => { if (key > due) out[key] = value; });
+  return out;
+}
+
+/**
+ * Changes one occurrence only: its amount (null = back to usual) and/or its date.
+ * @param {{due: string, date: string}} when the occurrence, as the schedule produced it
+ */
+function changeOccurrence(kind, item, when, { amount, date }) {
+  const changes = { ...(item.changes || {}) };
+  const own = { ...(changes[when.due] || {}) };
+  if (amount !== undefined) { if (amount > 0 && Math.abs(amount - item.amount) >= 0.005) own.amount = amount; else delete own.amount; }
+  if (date !== undefined) { if (date && date !== when.due) own.date = date; else delete own.date; }
+  if (Object.keys(own).length) changes[when.due] = own; else delete changes[when.due];
+  const update = { changes };
+  if (item.when && item.when.due === when.due) update.when = { due: when.due, date: own.date || when.due };
+  _updateScheduled(kind, item.id, update);
+  saveAppData();
+}
+
+/** The occurrence of an item with this scheduled date, from its next one on. */
+function occurrenceOf(item, due) {
+  for (let when = item.when, n = 0; when && n < 400; when = nextWhen(item, when), n++) {
+    if (when.due === due) return when;
+    if (when.due > due) break;
+  }
+  return null;
 }
 
 /**
@@ -124,7 +168,7 @@ function recordScheduled(kind, item, { amount, date, note = '', accountId, name,
     entry.debtDelta = principal;
     AppData.debts   = AppData.debts.map((d) => d.id === debt.id ? { ...d, balance: d.balance - principal } : d);
   }
-  _updateScheduled(kind, item.id, { when: nextWhen(item, item.when) });
+  _updateScheduled(kind, item.id, { when: nextWhen(item, item.when), changes: _changesAfter(item, item.when?.due || '') });
   return logTransaction(entry);
 }
 
@@ -190,7 +234,7 @@ function scheduleAfterRecorded(kind, item, entry) {
 
 /** Passes over the next occurrence without recording anything. */
 function skipScheduled(kind, item) {
-  _updateScheduled(kind, item.id, { when: nextWhen(item, item.when) });
+  _updateScheduled(kind, item.id, { when: nextWhen(item, item.when), changes: _changesAfter(item, item.when?.due || '') });
   saveAppData();
 }
 
@@ -253,7 +297,7 @@ function upcomingRows(through) {
     .filter((item) => accountType(item.accountId) === 'checking').flatMap((item) => {
     const found = [];
     for (let when = item.when; when && when.date <= through && found.length < 60; when = nextWhen(item, when)) {
-      found.push({ kind, item, date: when.date, first: !found.length, late: when.date < today });
+      found.push({ kind, item, when, date: when.date, amount: amountOn(item, when), first: !found.length, late: when.date < today });
     }
     return found;
   }));
@@ -263,8 +307,8 @@ function upcomingRows(through) {
     || (a.kind === 'income' ? 0 : 1) - (b.kind === 'income' ? 0 : 1));
   let balance = checkingBalance();
   return rows.map((r) => {
-    if (r.kind === 'bill') balance -= r.item.amount;
-    else if (!r.late) balance += r.item.amount;
+    if (r.kind === 'bill') balance -= r.amount;
+    else if (!r.late) balance += r.amount;
     return { ...r, balance };
   });
 }
@@ -302,7 +346,7 @@ function lowestByAccount() {
     if (!bills.length) return null;
     let due = 0;
     for (const b of bills) {
-      for (let when = b.when, n = 0; when && when.date < end && n < 60; when = nextWhen(b, when), n++) due += b.amount;
+      for (let when = b.when, n = 0; when && when.date < end && n < 60; when = nextWhen(b, when), n++) due += amountOn(b, when);
     }
     return { accountId: acc.id, amount: realBalance(acc.id) - due, until: null };
   }).filter(Boolean).sort((a, b) => a.amount - b.amount);
@@ -331,7 +375,7 @@ function paycheckPlan(checks = 4) {
   const occurrences = (item, through) => {
     const found = [];
     for (let when = item.when; when && when.date <= through && found.length < 200; when = nextWhen(item, when)) {
-      found.push(when.date);
+      found.push(when);
     }
     return found;
   };
@@ -343,10 +387,11 @@ function paycheckPlan(checks = 4) {
     for (let horizon = 45; horizon <= 400 && byDay.size <= checks; horizon *= 2) {
       byDay.clear();
       for (const item of incomes) {
-        for (const date of occurrences(item, addDays(today, horizon))) {
+        for (const when of occurrences(item, addDays(today, horizon))) {
+          const date = when.date;
           const day = date < today ? today : date;
           if (!byDay.has(day)) byDay.set(day, []);
-          byDay.get(day).push({ item, date });
+          byDay.get(day).push({ item, when, date, amount: amountOn(item, when) });
         }
       }
     }
@@ -358,7 +403,7 @@ function paycheckPlan(checks = 4) {
     const periods = [{ date: null, income: [], amount: realBalance(acc.id), bills: [] },
       ...shown.map((date) => {
         const income = byDay.get(date);
-        return { date, income, amount: income.reduce((sum, r) => sum + r.item.amount, 0), bills: [] };
+        return { date, income, amount: income.reduce((sum, r) => sum + r.amount, 0), bills: [] };
       })];
     const periodOf = (date) => {
       let index = 0;
@@ -366,17 +411,18 @@ function paycheckPlan(checks = 4) {
       return index;
     };
     for (const item of AppData.bills.filter((b) => b.accountId === acc.id && b.when)) {
-      for (const date of occurrences(item, end).filter((d) => d < end)) {
+      for (const when of occurrences(item, end).filter((w) => w.date < end)) {
+        const date  = when.date;
         const late  = date < today;
         const early = item.payFrom === 'earlier';
         const index = late ? 0 : Math.max(0, periodOf(date) - (early ? 1 : 0));
-        periods[index].bills.push({ item, date, late, early: early && index < periodOf(date) });
+        periods[index].bills.push({ item, when, date, amount: amountOn(item, when), late, early: early && index < periodOf(date) });
       }
     }
     let balance = 0;
     periods.forEach((p) => {
       p.bills.sort((a, b) => a.date.localeCompare(b.date) || a.item.name.localeCompare(b.item.name));
-      p.billTotal    = p.bills.reduce((sum, b) => sum + b.item.amount, 0);
+      p.billTotal    = p.bills.reduce((sum, b) => sum + b.amount, 0);
       p.left         = p.amount - p.billTotal;
       balance       += p.left;
       p.balanceAfter = balance;

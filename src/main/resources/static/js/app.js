@@ -133,7 +133,9 @@ document.addEventListener('click', (event) => {
     case 'match-bank':       saveBankMatch(id); render(); break;
 
     // ── Scheduled items ────────────────────────────────────
-    case 'open-upcoming':    openUpcoming(kind, id); break;
+    case 'open-upcoming':    openUpcoming(kind, id, target.dataset.due, target.dataset.mode); break;
+    case 'save-change-one':  saveChangeOne(kind, id, target.dataset.due, false); render(); break;
+    case 'reset-change-one': saveChangeOne(kind, id, target.dataset.due, true); render(); break;
     case 'quick-record':     quickRecord(kind, id); render(); break;
     case 'record-upcoming':  recordUpcoming(kind, id); render(); break;
     case 'move-upcoming':    moveUpcoming(kind, id); render(); break;

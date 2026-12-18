@@ -50,7 +50,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
     loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
-    matchBankBalance, paycheckPlan, sameName, findScheduledMatch, findRecordedMatch, scheduleAfterRecorded, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
+    matchBankBalance, paycheckPlan, amountOn, changeOccurrence, occurrenceOf, sameName, findScheduledMatch, findRecordedMatch, scheduleAfterRecorded, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
   return Object.assign(ctx.app, { clock, store, server, events });
 }
@@ -507,4 +507,47 @@ test('scheduling something already recorded ties the entry to it and starts afte
   const once = p.scheduleAfterRecorded('income', { ...item, id: 'x', repeat: 'once' }, recorded);
   assert.equal(once, null);
   assert.equal(p.data.income.length, 1);
+});
+
+/* ── Changing one paycheck or bill only ──────────────────── */
+
+const SEMI = { id: 'afs', name: 'AFS Paycheck', amount: 2545.48, repeat: 'semimonthly', day: 6, day2: 21, when: on('2027-01-06'), accountId: 'a' };
+
+test('one later paycheck gets its own amount and date; the rest stay usual', () => {
+  const p = at('2026-12-17', { income: [SEMI], bills: [] });
+  const item = () => p.data.income[0];
+  const jan21 = p.occurrenceOf(item(), '2027-01-21');
+  p.changeOccurrence('income', item(), jan21, { amount: 3193.43, date: '2027-01-20' });
+  const [plan] = p.paycheckPlan(3);
+  assert.deepEqual(plain(plan.periods.slice(1).map((x) => [x.date, x.amount])),
+    [['2027-01-06', 2545.48], ['2027-01-20', 3193.43], ['2027-02-06', 2545.48]]);
+  assert.equal(p.amountOn(item(), item().when), 2545.48);   // Jan 6 unchanged
+});
+
+test('changing the next one moves its date too, and recording it clears the change', () => {
+  const p = at('2026-12-17', { income: [SEMI], bills: [] });
+  p.changeOccurrence('income', p.data.income[0], p.data.income[0].when, { amount: 3000, date: '2027-01-05' });
+  const item = p.data.income[0];
+  assert.equal(item.when.date, '2027-01-05');
+  assert.equal(p.amountOn(item, item.when), 3000);
+  p.recordScheduled('income', item, { amount: 3000, date: '2027-01-05' });
+  const after = p.data.income[0];
+  assert.equal(after.when.date, '2027-01-21');
+  assert.deepEqual(plain(after.changes), {});
+});
+
+test('setting the amount back to usual removes the change', () => {
+  const p = at('2026-12-17', { income: [SEMI], bills: [] });
+  const occ = p.occurrenceOf(p.data.income[0], '2027-01-21');
+  p.changeOccurrence('income', p.data.income[0], occ, { amount: 100 });
+  p.changeOccurrence('income', p.data.income[0], occ, { amount: 2545.48 });
+  assert.deepEqual(plain(p.data.income[0].changes), {});
+});
+
+test('a bill changed for one month counts in the lowest balance and the plan', () => {
+  const p = at('2026-12-17', { income: [PAY], bills: [CAR] });
+  p.changeOccurrence('bill', p.data.bills[0], p.data.bills[0].when, { amount: 500 });
+  const [plan] = p.paycheckPlan(1);
+  assert.equal(plan.periods[0].bills[0].amount, 500);
+  assert.equal(p.lowestByAccount()[0].amount, 1000 - 500);
 });

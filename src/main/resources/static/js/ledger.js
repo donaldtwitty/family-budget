@@ -156,7 +156,7 @@ function _dueNowCard() {
           <span class="led-row__name">${esc(item.name)}${item.auto ? ' <span class="auto-badge">AUTO</span>' : ''}</span>
           <span class="led-row__sub">${late ? `<span class="led-late">Late, was ${dayLabel(item.when.date)}</span>` : 'Due today'} · ${esc(_accountName(item.accountId))}</span>
         </button>
-        <span class="led-row__nums">${_money(item.amount, kind === 'income')}</span>
+        <span class="led-row__nums">${_money(amountOn(item, item.when), kind === 'income')}</span>
         ${_doneButton(kind, item)}
       </div>`;
   };
@@ -187,7 +187,7 @@ function renderScheduled() {
             <span class="led-row__name">${esc(i.name)}${i.auto ? ' <span class="auto-badge">AUTO</span>' : ''}</span>
             <span class="led-row__sub">${when} · ${REPEATS[i.repeat]} · ${esc(_accountName(i.accountId))}</span>
           </button>
-          <span class="led-row__nums">${_money(i.amount, kind === 'income')}</span>
+          <span class="led-row__nums">${_money(amountOn(i, i.when), kind === 'income')}</span>
           ${i.when ? _doneButton(kind, i) : '<span class="led-done led-done--none"></span>'}
         </div>`;
     };
@@ -252,14 +252,15 @@ function _paycheckCard(p) {
   const lateIncome = !now && p.income.some((r) => r.date < today);
   const title = now ? 'Before the next paycheck'
     : `${p.date === today ? 'Today' : dayLabel(p.date)}${lateIncome ? ' <span class="led-late">(late)</span>' : ''}`;
-  const source = now ? 'Balance now' : p.income.map((r) => esc(r.item.name)).join(' + ');
-  const bill = ({ item, date, late, early }) => `
+  const source = now ? 'Balance now' : p.income.map((r) =>
+    `<button class="plan-card__pay" data-action="open-upcoming" data-kind="income" data-id="${esc(r.item.id)}" data-due="${esc(r.when.due)}">${esc(r.item.name)}${p.income.length > 1 ? ` ${fmt(r.amount)}` : ''}${r.amount !== r.item.amount ? ' <span class="plan-card__changed">changed</span>' : ''}</button>`).join('');
+  const bill = ({ item, when, date, amount, late, early }) => `
     <div class="led-row">
-      <button class="led-row__main" data-action="open-upcoming" data-kind="bill" data-id="${esc(item.id)}">
-        <span class="led-row__name">${esc(item.name)}${item.auto ? ' <span class="auto-badge">AUTO</span>' : ''}</span>
+      <button class="led-row__main" data-action="open-upcoming" data-kind="bill" data-id="${esc(item.id)}" data-due="${esc(when.due)}">
+        <span class="led-row__name">${esc(item.name)}${item.auto ? ' <span class="auto-badge">AUTO</span>' : ''}${amount !== item.amount ? ' <span class="plan-card__changed">changed</span>' : ''}</span>
         <span class="led-row__sub">${late ? `<span class="led-late">Late, was ${dayLabel(date)}</span>` : `Due ${date === today ? 'today' : dayLabel(date)}`}${early ? ' · set aside early' : ''}</span>
       </button>
-      <span class="led-row__nums">${_money(item.amount, false)}</span>
+      <span class="led-row__nums">${_money(amount, false)}</span>
       ${item.when && item.when.date === date ? _doneButton('bill', item) : '<span class="led-done led-done--none"></span>'}
     </div>`;
   const left = `<span class="plan-left${p.left < 0 ? ' plan-left--short' : ''}">${fmt(p.left)}</span>`;
@@ -268,7 +269,7 @@ function _paycheckCard(p) {
       <div class="plan-card__head">
         <div>
           <p class="plan-card__when">${now ? '' : 'Paycheck · '}${title}</p>
-          <p class="plan-card__source">${source}</p>
+          <div class="plan-card__source">${source}</div>
         </div>
         <span class="plan-card__amount">${now ? fmt(p.amount) : '+' + fmt(p.amount)}</span>
       </div>
@@ -490,16 +491,18 @@ function resolveMatch(choice) {
 
 /* ── Coming-up item: record, move or skip ────────────────── */
 
-function openUpcoming(kind, id) {
+function openUpcoming(kind, id, due, mode) {
   const item = findScheduled(kind, id);
   if (!item) return;
   const isIn  = kind === 'income', today = todayISO();
+  const occ   = due ? occurrenceOf(item, due) : item.when;
+  if (occ && mode !== 'record' && occ.date > today) { _showChangeOne(kind, item, occ); return; }
   const when  = item.when?.date;
   const attrs = `data-kind="${kind}" data-id="${esc(id)}"`;
   showModal(item.name, `
     <p class="form-hint">${when ? `Expected ${dayLabel(when)}` : 'No date set'} · ${REPEATS[item.repeat]}</p>
     <div class="form-grid-2">
-      <div><label class="form-label" for="f-amount">Actual amount ($)</label><input id="f-amount" class="form-input" type="number" value="${item.amount}" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-amount">Actual amount ($)</label><input id="f-amount" class="form-input" type="number" value="${amountOn(item, item.when)}" min="0" step="0.01" inputmode="decimal" /></div>
       <div><label class="form-label" for="f-date">${isIn ? 'Date received' : 'Date paid'}</label><input id="f-date" class="form-input" type="date" max="${today}" value="${when && when < today ? when : today}" /></div>
     </div>
     <div><label class="form-label" for="f-note">Note <span class="form-hint-inline">(optional)</span></label><input id="f-note" class="form-input" type="text" autocomplete="off" /></div>
@@ -510,6 +513,40 @@ function openUpcoming(kind, id) {
     ${when ? `<button class="btn btn--subtle" data-action="skip-upcoming" ${attrs}>Skip this one</button>` : ''}
     <button class="btn btn--subtle" data-action="edit-scheduled" ${attrs}>Edit amount or schedule</button>
   `);
+}
+
+/** A future paycheck or bill: change this one's amount or date, without touching the rest. */
+function _showChangeOne(kind, item, occ) {
+  const isIn  = kind === 'income';
+  const isNext = item.when && item.when.due === occ.due;
+  const attrs = `data-kind="${kind}" data-id="${esc(item.id)}" data-due="${esc(occ.due)}"`;
+  const changed = item.changes?.[occ.due];
+  showModal(item.name, `
+    <p class="form-hint">${isIn ? 'Paycheck' : 'Bill'} on ${dayLabel(occ.date)}${occ.date !== occ.due ? ` (moved from ${dayLabel(occ.due)})` : ''} · usually ${fmt(item.amount)}, ${REPEATS[item.repeat].toLowerCase()}</p>
+    <div class="form-grid-2">
+      <div><label class="form-label" for="f-amount">Amount this time ($)</label><input id="f-amount" class="form-input" type="number" value="${amountOn(item, occ)}" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-date">Date this time</label><input id="f-date" class="form-input" type="date" value="${occ.date}" /></div>
+    </div>
+    <button class="btn btn--primary" data-action="save-change-one" ${attrs}>Save for this one only</button>
+    ${changed ? `<button class="btn btn--subtle" data-action="reset-change-one" ${attrs}>Back to the usual ${fmt(item.amount)} on ${dayLabel(occ.due)}</button>` : ''}
+    <hr class="sync-divider" />
+    <button class="btn btn--subtle" data-action="edit-scheduled" data-kind="${kind}" data-id="${esc(item.id)}">Change every ${isIn ? 'paycheck' : 'bill'} (usual amount or schedule)</button>
+    ${isNext ? `
+      <button class="btn btn--subtle" data-action="open-upcoming" data-mode="record" data-kind="${kind}" data-id="${esc(item.id)}">${isIn ? 'Came early? Mark it received' : 'Paid early? Mark it paid'}</button>
+      <button class="btn btn--subtle" data-action="skip-upcoming" data-kind="${kind}" data-id="${esc(item.id)}">Skip this one</button>` : ''}
+  `);
+}
+
+function saveChangeOne(kind, id, due, reset) {
+  const item = findScheduled(kind, id);
+  const occ  = item && occurrenceOf(item, due);
+  if (!occ) { hideModal(); return; }
+  if (reset) { changeOccurrence(kind, item, occ, { amount: null, date: null }); hideModal(); return; }
+  const amount = numVal('f-amount'), date = val('f-date');
+  if (amount <= 0) { alert('Please enter a valid amount.'); return; }
+  if (!date) { alert('Please choose a date.'); return; }
+  changeOccurrence(kind, item, occ, { amount, date });
+  hideModal();
 }
 
 function recordUpcoming(kind, id) {
@@ -525,7 +562,7 @@ function recordUpcoming(kind, id) {
 function quickRecord(kind, id) {
   const item = findScheduled(kind, id);
   if (!item) return;
-  const entryId = recordScheduled(kind, item, { amount: item.amount, date: todayISO() });
+  const entryId = recordScheduled(kind, item, { amount: amountOn(item, item.when), date: todayISO() });
   showUndoToast(entryId, `${kind === 'income' ? 'Received' : 'Paid'} ${item.name}`);
 }
 
@@ -586,6 +623,7 @@ function saveScheduled(kind, id) {
     delete schedule.day;
   }
   const fields = { name, amount, accountId: val('f-account'), ...schedule };
+  if (schedule.when) fields.changes = {}; // a new pattern: one-time changes no longer line up
   if (kind === 'bill') Object.assign(fields, { cat: val('f-cat') || 'Other Bill', debtId: val('f-debt') || null, auto: checkVal('f-auto'), payFrom: val('f-payfrom') || null });
   if (item) _updateScheduled(kind, id, fields);
   else {

@@ -167,7 +167,7 @@ function _buildContext() {
 
   const low      = lowestAhead();
   const upcoming = upcomingRows(addDays(today, 31)).map((r) =>
-    `${r.date}${r.late ? ' (late)' : ''}: ${r.item.name} ${r.kind === 'income' ? '+' : '-'}${fmt(r.item.amount)}, balance after ${fmt(r.balance)}`);
+    `${r.date}${r.late ? ' (late)' : ''}: ${r.item.name} ${r.kind === 'income' ? '+' : '-'}${fmt(r.amount)}, balance after ${fmt(r.balance)}`);
 
   const monthTotal = thisMonthSpending().reduce((s, e) => s + e.amount, 0);
   const catLines   = spendingByCategory().slice(0, 10)
