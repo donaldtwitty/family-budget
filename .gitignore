@@ -33,3 +33,6 @@ spring-shell.log
 
 # Maven download made by mvnw
 .mvn/wrapper/dist/
+
+# ── Keys kept on this PC only ─────────────────────────────
+*.local.txt
