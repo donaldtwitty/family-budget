@@ -192,7 +192,9 @@ ${accs || 'No accounts'}
 
 CHECKING BALANCE (all checking accounts): ${fmt(checkingBalance())}
 SAVINGS BALANCE (all savings accounts): ${fmt(savingsBalance())}
-LOWEST CHECKING BALANCE ${low.until ? `BEFORE ${low.until.item.name} ON ${low.until.date}` : 'IN THE NEXT 30 DAYS'}: ${fmt(low.amount)}
+LOWEST CHECKING BALANCE ${low.until ? `BEFORE ${low.until.item.name} ON ${low.until.date}` : 'IN THE NEXT 30 DAYS'}: ${fmt(low.amount)} (all checking together)
+LOWEST PER ACCOUNT BEFORE ITS OWN NEXT PAYCHECK:
+${lowestByAccount().map((r) => `  ${_accountName(r.accountId)}: ${fmt(r.amount)} ${r.until ? `before ${r.until}` : 'in the next 30 days'}`).join('\n') || '  (nothing scheduled)'}
 
 EXPECTED IN CHECKING IN THE NEXT 30 DAYS
 ${upcoming.length ? upcoming.join('\n') : 'None'}

@@ -5,7 +5,7 @@
  * only when the server can't be reached.
  */
 
-const CACHE_NAME = 'family-budget-v30';
+const CACHE_NAME = 'family-budget-v31';
 const NETWORK_WAIT_MS = 6000; // on a very slow connection, fall back to the saved copy
 
 const ASSETS = [

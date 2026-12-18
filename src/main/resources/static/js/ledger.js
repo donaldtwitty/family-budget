@@ -23,7 +23,24 @@ function dayLabel(iso) {
 
 function updateHeader() {
   const checking = checkingBalance(), savings = savingsBalance();
+  const lows = lowestByAccount();
   const { amount, until } = lowestAhead();
+  const LOW_ROWS = 3;
+  const lowRow = (r) => `
+    <div class="hdr-low__row">
+      <span>${esc(_accountName(r.accountId))}<span class="hdr-low__date">${r.until ? `before ${shortDate(parseISO(r.until))}` : 'next 30 days'}</span></span>
+      <strong class="${r.amount < 0 ? 'hdr-fig__value--low' : ''}">${fmt(r.amount)}</strong>
+    </div>`;
+  const lowest = lows.length ? `
+    <div class="hdr-low hdr-low--list">
+      <p class="hdr-low__title">Lowest before Paycheck</p>
+      ${lows.slice(0, LOW_ROWS).map(lowRow).join('')}
+      ${lows.length > LOW_ROWS ? `<p class="hdr-low__more">and ${lows.length - LOW_ROWS} more on the Scheduled tab</p>` : ''}
+    </div>` : `
+    <div class="hdr-low">
+      <span>${until ? `Lowest before Paycheck <span class="hdr-low__date">${shortDate(parseISO(until.date))}</span>` : 'Lowest, next 30 days'}</span>
+      <strong class="${amount < 0 ? 'hdr-fig__value--low' : ''}">${fmt(amount)}</strong>
+    </div>`;
   const figure = (label, value) => `
     <div>
       <p class="hdr-fig__label">${label}</p>
@@ -41,10 +58,7 @@ function updateHeader() {
   };
   document.getElementById('hdr-figures').innerHTML = `
     <div class="hdr-figures">${figure('Checking Balance', checking)}${figure('Savings Balance', savings)}</div>
-    <div class="hdr-low">
-      <span>${until ? `Lowest before Paycheck <span class="hdr-low__date">${shortDate(parseISO(until.date))}</span>` : 'Lowest, next 30 days'}</span>
-      <strong class="${amount < 0 ? 'hdr-fig__value--low' : ''}">${fmt(amount)}</strong>
-    </div>
+    ${lowest}
     <button class="acct-toggle" data-action="toggle-accounts" aria-expanded="${open}" aria-controls="acct-panel">
       <span>Accounts (${AppData.accounts.length})</span>${ICON_CHEVRON_RIGHT}
     </button>

@@ -224,6 +224,30 @@ function lowestAhead() {
   return { amount, until };
 }
 
+/**
+ * The lowest each checking account gets before its own next paycheck, lowest first.
+ * For an account that gets paid, this is the paycheck plan's "Left before payday", so the
+ * header and the Scheduled tab always agree. An account with bills but no paycheck counts
+ * the bills due in the next 30 days. An account with nothing scheduled is left out.
+ * @returns {Array<{ accountId: string, amount: number, until: string|null }>}
+ */
+function lowestByAccount() {
+  const today = todayISO();
+  const end   = addDays(today, 31);
+  const plans = new Map(paycheckPlan(1).map((p) => [p.accountId, p]));
+  return AppData.accounts.filter((a) => accountType(a.id) === 'checking').map((acc) => {
+    const plan = plans.get(acc.id);
+    if (plan) return { accountId: acc.id, amount: plan.periods[0].left, until: plan.periods[1].date };
+    const bills = AppData.bills.filter((b) => b.accountId === acc.id && b.when);
+    if (!bills.length) return null;
+    let due = 0;
+    for (const b of bills) {
+      for (let when = b.when, n = 0; when && when.date < end && n < 60; when = nextWhen(b, when), n++) due += b.amount;
+    }
+    return { accountId: acc.id, amount: realBalance(acc.id) - due, until: null };
+  }).filter(Boolean).sort((a, b) => a.amount - b.amount);
+}
+
 /* ── Paycheck plan ───────────────────────────────────────── */
 
 /**

@@ -50,7 +50,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
     loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
-    matchBankBalance, paycheckPlan, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
+    matchBankBalance, paycheckPlan, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
   return Object.assign(ctx.app, { clock, store, server, events });
 }
@@ -450,4 +450,26 @@ test('one category list: bills, then everyday spending, then the household\'s ow
   assert.equal(groupOf('Water Softener'), 'custom');
   assert.equal(new Set(cats.map((c) => c.name)).size, cats.length);
   assert.equal(p.catDisplayName('Gas'), 'Gas / Fuel');
+});
+
+test('lowest per account matches each account\'s "left before payday", lowest first', () => {
+  const va  = { id: 'va', name: 'VA', amount: 4000, repeat: 'monthly', day: 1, when: on('2027-01-01'), accountId: 'b' };
+  const gym = { id: 'gym', name: 'Gym', amount: 111.07, repeat: 'monthly', day: 21, when: on('2026-12-21'), accountId: 'b' };
+  const p = at('2026-12-17', { income: [PAY, va], bills: [CAR, RENT, gym] });
+  const lows = p.lowestByAccount();
+  const plans = p.paycheckPlan(1);
+  for (const low of lows) {
+    const plan = plans.find((x) => x.accountId === low.accountId);
+    assert.equal(low.amount, plan.periods[0].left);
+    assert.equal(low.until, plan.periods[1].date);
+  }
+  assert.ok(lows[0].amount <= lows[1].amount);
+});
+
+test('an account with bills but no paycheck counts the next 30 days; one with nothing scheduled is left out', () => {
+  const p = at('2026-12-17', { income: [], bills: [CAR] });
+  const lows = p.lowestByAccount();
+  assert.equal(lows.length, 1);
+  assert.equal(lows[0].until, null);
+  assert.equal(lows[0].amount, 1000 - 400);
 });
