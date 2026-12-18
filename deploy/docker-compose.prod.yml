@@ -1,10 +1,9 @@
 # Family Budget production: its own database + the app. Lives at /opt/family-budget on the
-# OVH server, next to BodySYNC. BodySYNC's Caddy (in /opt/bodysync) serves the HTTPS address
-# and forwards it here over BodySYNC's network as "budget-app".
+# OVH server, next to BodySYNC. Web traffic and HTTPS come through the server's shared front
+# door (Caddy in /opt/frontdoor, project C:\IdeaProjects\frontdoor), which joins this project's
+# network and reaches the app as family-budget-budget-app-1. This app never joins BodySYNC's.
 # Start / update:  docker compose -f docker-compose.prod.yml up -d --build
 services:
-  # Not called "db" or "app": BodySYNC's containers already answer to those names on the
-  # shared network, and the app would reach BodySYNC's database instead of its own.
   budget-db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -32,14 +31,6 @@ services:
       budget-db:
         condition: service_healthy
     mem_limit: 768m
-    networks:
-      - default
-      - web
-
-networks:
-  web:
-    external: true
-    name: bodysync_default
 
 volumes:
   pgdata:
