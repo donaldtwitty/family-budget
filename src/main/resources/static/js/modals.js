@@ -20,6 +20,9 @@ function showModal(title, bodyHtml) {
   if (first) first.focus();
 }
 
+/** @returns {boolean} whether a window is showing; a closed one keeps its old fields until the next opens */
+function modalOpen() { return document.getElementById('overlay').classList.contains('open'); }
+
 function hideModal() {
   const ov = document.getElementById('overlay');
   ov.classList.remove('open');

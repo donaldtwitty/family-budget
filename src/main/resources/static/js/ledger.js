@@ -639,7 +639,7 @@ function showScheduledForm(kind, id) {
   showModal(`${item ? 'Edit' : 'Add'} ${isIn ? 'paycheck' : 'bill'}`, `
     <div><label class="form-label" for="f-name">Name</label><input id="f-name" class="form-input" type="text" value="${esc(item?.name || '')}" placeholder="${isIn ? 'e.g. Paycheck' : 'e.g. Electric'}" autocomplete="off" /></div>
     <div class="form-grid-2">
-      <div><label class="form-label" for="f-amount">Usual amount ($)</label><input id="f-amount" class="form-input" type="number" value="${item?.amount || ''}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" /></div>
+      <div><label class="form-label" for="f-amount">Usual amount ($)</label><input id="f-amount" class="form-input" type="number" value="${item?.amount || ''}" placeholder="0.00" min="0" step="0.01" inputmode="decimal" autocomplete="off" /></div>
       <div><label class="form-label" for="f-repeat">Repeats</label><select id="f-repeat" class="form-input">${_repeatOptions(item?.repeat || (isIn ? 'biweekly' : 'monthly'))}</select></div>
     </div>
     <div><label class="form-label" for="f-date">Next date</label><input id="f-date" class="form-input" type="date" value="${item ? item.when?.date || '' : todayISO()}" /></div>

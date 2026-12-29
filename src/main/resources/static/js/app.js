@@ -160,8 +160,8 @@ document.addEventListener('click', (event) => {
     case 'move-upcoming':    moveUpcoming(kind, id); render(); break;
     case 'skip-upcoming':    skipUpcoming(kind, id); render(); break;
     case 'add-scheduled': {
-      // From the + form, keep what was already typed
-      const typed = { name: val('f-name'), amount: val('f-amount'), account: val('f-account') };
+      // Switching over from the open + form keeps what was typed; a closed window's old values are not reused
+      const typed = modalOpen() ? { name: val('f-name'), amount: val('f-amount'), account: val('f-account') } : {};
       showScheduledForm(kind, null);
       if (typed.name) document.getElementById('f-name').value = typed.name;
       if (typed.amount) document.getElementById('f-amount').value = typed.amount;
