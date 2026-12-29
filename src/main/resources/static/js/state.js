@@ -166,10 +166,30 @@ function undoTransaction(id) {
   saveAppData();
 }
 
-/** Removes a ledger entry after confirmation. @param {string} id */
+/** Removes an entry (both halves of a transfer). @returns {Function} puts it back */
 function deleteTransaction(id) {
-  if (!confirm('Delete this transaction? This cannot be undone.')) return;
+  const entry = AppData.ledger.find((e) => e.id === id);
+  if (!entry) return () => {};
+  const removed = AppData.ledger.filter((e) => e.id === id || (entry.transferId && e.transferId === entry.transferId));
   undoTransaction(id);
+  return () => restoreTransaction(entry, removed);
+}
+
+/** The reverse of withoutTransaction, applied to the budget as it is now (it may have synced since). */
+function restoreTransaction(entry, removed) {
+  if (AppData.ledger.some((e) => e.id === entry.id)) return;
+  AppData.ledger = [...AppData.ledger, ...removed];
+  if (entry.when) { // recorded again, so its scheduled item moves on again
+    const key = entry.incomeId ? 'income' : 'bills', itemId = entry.incomeId || entry.billId;
+    AppData[key] = AppData[key].map((i) => i.id === itemId && _same(i.when, entry.when) ? { ...i, when: nextWhen(i, entry.when) } : i);
+  }
+  if (entry.debtDelta) {
+    AppData.debts = AppData.debts.map((d) => d.id === entry.debtId ? { ...d, balance: d.balance - entry.debtDelta } : d);
+  }
+  if (entry.goalId) {
+    AppData.goals = AppData.goals.map((g) => g.id === entry.goalId ? { ...g, saved: g.saved + entry.amount } : g);
+  }
+  saveAppData();
 }
 
 /* ── Balance Calculations ────────────────────────────────── */

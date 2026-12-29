@@ -168,7 +168,7 @@ function showReceiptConfirmForm(data) {
       <div><label class="form-label" for="f-amount">Amount ($)</label><input id="f-amount" class="form-input" type="number" value="${data.amount || ''}" min="0" step="0.01" /></div>
       <div><label class="form-label" for="f-date">Date</label><input id="f-date" class="form-input" type="date" value="${esc(data.date || todayISO())}" /></div>
     </div>
-    <div><label class="form-label" for="f-account">Charge to Account</label><select id="f-account" class="form-input">${accountOptions(AppData.accounts[0].id)}</select></div>
+    <div><label class="form-label" for="f-account">Charge to Account</label><select id="f-account" class="form-input">${newAccountOptions()}</select></div>
     <div><label class="form-label" for="f-note">Note</label><input id="f-note" class="form-input" type="text" value="${esc(data.note || '')}" autocomplete="off" /></div>
     <button class="btn btn--primary" data-action="save-expense">💾 Save Expense</button>
     <button class="btn btn--subtle" data-action="show-receipt-picker">↩ Scan Different Receipt</button>

@@ -127,7 +127,9 @@ document.addEventListener('click', (event) => {
     case 'resolve-match':    resolveMatch(target.dataset.choice); render(); break;
     case 'edit-entry':       showEditEntry(id); break;
     case 'save-entry-edit':  saveEntryEdit(id); render(); break;
-    case 'del-entry':        deleteTransaction(id); hideModal(); render(); break;
+    case 'del-entry':        askDeleteEntry(id); break;
+    case 'confirm-del-entry': confirmDeleteEntry(id); render(); break;
+    case 'add-anyway':       addAnyway(); render(); break;
     case 'older-entries':    ledgerLimit += LEDGER_PAGE; render(); break;
     case 'toggle-accounts':  toggleAccounts(); break;
     case 'match-bank':       saveBankMatch(id); render(); break;
@@ -147,11 +149,13 @@ document.addEventListener('click', (event) => {
       if (typed.name) document.getElementById('f-name').value = typed.name;
       if (typed.amount) document.getElementById('f-amount').value = typed.amount;
       if (typed.account) document.getElementById('f-account').value = typed.account;
+      updatePayFrom();
       break;
     }
     case 'edit-scheduled':   showScheduledForm(kind, id); break;
     case 'save-scheduled':   saveScheduled(kind, id); render(); break;
-    case 'del-scheduled':    deleteScheduled(kind, id); render(); break;
+    case 'del-scheduled':    askDeleteScheduled(kind, id); break;
+    case 'confirm-del-scheduled': confirmDeleteScheduled(kind, id); render(); break;
 
     // ── Spending ───────────────────────────────────────────
     case 'add-expense':
@@ -171,8 +175,7 @@ document.addEventListener('click', (event) => {
       render();
       break;
     case 'del-transaction':
-      deleteTransaction(id);
-      render();
+      askDeleteEntry(id);
       break;
     case 'set-spend-filter':
       spendFilter = filter;
@@ -445,7 +448,7 @@ document.addEventListener('touchend', (e) => {
   if (Math.abs(dx) < 60 || Math.abs(dy) > 40) return;
   if (dx < 0) {
     const row = e.target.closest('.ledger-row');
-    if (row) { const btn = row.querySelector('[data-action="del-transaction"]'); if (btn) { deleteTransaction(btn.dataset.id); render(); } }
+    if (row) { const btn = row.querySelector('[data-action="del-transaction"]'); if (btn) askDeleteEntry(btn.dataset.id); }
   }
 }, { passive: true });
 

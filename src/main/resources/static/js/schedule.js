@@ -217,6 +217,38 @@ function findRecordedMatch(kind, { name, date, accountId }) {
 }
 
 /**
+ * The same money in a different account: same name and amount, already in the ledger
+ * within 10 days, or waiting on the schedule. Scheduled items count when `scheduled` is
+ * 'near' (due within 10 days) or 'any' (a new repeating item: the dates needn't line up).
+ * @param {'income'|'bill'} kind
+ * @returns {{accountId: string, name: string, amount: number, date: string, scheduled: boolean}|null}
+ */
+function findInOtherAccount(kind, { name, amount, date, accountId }, scheduled = 'no') {
+  const types = kind === 'income' ? ['income'] : ['expense', 'bill'];
+  const near  = (d) => !!d && !!date && _daysApart(d, date) <= MATCH_DAYS;
+  const same  = (x) => x.accountId !== accountId && Math.abs(x.amount - amount) < 0.005 && sameName(x.name, name);
+  const entry = AppData.ledger.filter((e) => types.includes(e.type) && same(e) && near(e.date))
+    .sort((a, b) => _daysApart(a.date, date) - _daysApart(b.date, date))[0];
+  if (entry) return { accountId: entry.accountId, name: entry.name, amount: entry.amount, date: entry.date, scheduled: false };
+  if (scheduled === 'no') return null;
+  const item = scheduleList(kind).find((i) => same(i) && (scheduled === 'any' || near(i.when?.date)));
+  return item ? { accountId: item.accountId, name: item.name, amount: item.amount, date: item.when?.date || '', scheduled: true } : null;
+}
+
+/** Takes an item off the schedule; its ledger entries stay. @returns {Function} puts it back */
+function removeScheduled(kind, id) {
+  const key = kind === 'income' ? 'income' : 'bills';
+  const item = findScheduled(kind, id);
+  AppData[key] = AppData[key].filter((i) => i.id !== id);
+  saveAppData();
+  return () => {
+    if (!item || findScheduled(kind, id)) return;
+    AppData[key] = [...AppData[key], item];
+    saveAppData();
+  };
+}
+
+/**
  * Schedules an item whose occurrence was already recorded by hand: ties that entry to it
  * and starts the item after it. A one-time item needs nothing more, so it isn't added.
  * @returns {object|null} the item added, or null
@@ -429,6 +461,26 @@ function paycheckPlan(checks = 4) {
     });
     return { accountId: acc.id, periods };
   }).filter(Boolean);
+}
+
+/**
+ * The two paychecks a bill can come out of, matching how paycheckPlan places it: the last
+ * payday on or before its due date, and the one before that. A null date is the money already there.
+ * @returns {{usual: {date, names}, earlier: {date, names}}|null} null when there is nothing to choose
+ */
+function payChoices(accountId, due) {
+  const today = todayISO();
+  if (!due || due < today || accountType(accountId) !== 'checking') return null;
+  const byDay = new Map();
+  for (const item of AppData.income.filter((i) => i.accountId === accountId && i.when)) {
+    for (let when = item.when, n = 0; when && when.date <= due && n < 400; when = nextWhen(item, when), n++) {
+      const day = when.date < today ? today : when.date;
+      byDay.set(day, [...new Set([...(byDay.get(day) || []), item.name])]);
+    }
+  }
+  const paydays = [...byDay.keys()].sort().map((date) => ({ date, names: byDay.get(date) }));
+  if (!paydays.length) return null;
+  return { usual: paydays[paydays.length - 1], earlier: paydays[paydays.length - 2] || { date: null, names: [] } };
 }
 
 /** Next unpaid occurrence of each bill that is late, due today, or due within 3 days. */

@@ -26,7 +26,7 @@ function _showImportPicker() {
     </div>
     <div>
       <label class="form-label" for="f-import-account">Import into Account</label>
-      <select id="f-import-account" class="form-input">${accountOptions(AppData.accounts[0].id)}</select>
+      <select id="f-import-account" class="form-input">${newAccountOptions()}</select>
     </div>
     <label class="import-file-label" for="f-csv-file">
       <svg class="import-file-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">

@@ -42,6 +42,12 @@ function accountOptions(sel) {
   ).join('');
 }
 
+/** Account choices for something new: nothing is picked for you unless there is only one account. */
+function newAccountOptions(sel) {
+  if (AppData.accounts.length === 1) return accountOptions(AppData.accounts[0].id);
+  return `<option value="" disabled${sel ? '' : ' selected'}>Choose an account</option>${accountOptions(sel)}`;
+}
+
 /* ── Expense CRUD ────────────────────────────────────────── */
 
 function pickSpendCategory(catName) {
@@ -60,14 +66,16 @@ function saveExpense() {
   const store     = val('f-store');
   const amount    = numVal('f-amount');
   const date      = val('f-date') || todayISO();
-  const accountId = val('f-account') || AppData.accounts[0].id;
+  const accountId = val('f-account');
   const note      = val('f-note');
   if (!category) { alert('Please select a category.'); return; }
   if (!store)    { alert('Please enter a store or description.'); return; }
   if (amount <= 0) { alert('Please enter a valid amount.'); return; }
+  if (!accountId) { alert('Please choose an account.'); return; }
   if (date > todayISO()) { alert('A receipt needs a date of today or earlier.'); return; }
-  logTransaction({ type: 'expense', name: store, amount, date, category, accountId, note });
-  hideModal();
+  const save = () => { logTransaction({ type: 'expense', name: store, amount, date, category, accountId, note }); hideModal(); };
+  const other = findInOtherAccount('bill', { name: store, amount, date, accountId }, 'near');
+  if (other) askOtherAccount(other, accountId, save); else save();
 }
 
 /* ── Goal CRUD ───────────────────────────────────────────── */
@@ -116,7 +124,7 @@ function showContributeForm(id) {
   showModal(`Add to ${goal.name}`, `
     <p class="form-hint">${fmt(goal.saved)} saved of ${fmt(goal.target)} goal</p>
     <div><label class="form-label" for="f-amount">Amount to Add ($)</label><input id="f-amount" class="form-input" type="number" placeholder="100" min="0" step="0.01" /></div>
-    <div><label class="form-label" for="f-account">Deduct from Account</label><select id="f-account" class="form-input">${accountOptions(AppData.accounts[0].id)}</select></div>
+    <div><label class="form-label" for="f-account">Deduct from Account</label><select id="f-account" class="form-input">${newAccountOptions()}</select></div>
     <p class="sync-note">This will reduce your account balance to keep it in sync.</p>
     <button class="btn btn--primary" data-action="add-funds" data-id="${esc(id)}">✅ Add Funds</button>
   `);
@@ -124,8 +132,9 @@ function showContributeForm(id) {
 
 function addFunds(id) {
   const amount    = numVal('f-amount');
-  const accountId = val('f-account') || AppData.accounts[0].id;
+  const accountId = val('f-account');
   if (!amount || amount <= 0) { alert('Enter a valid amount.'); return; }
+  if (!accountId) { alert('Please choose an account.'); return; }
   const goal = AppData.goals.find((g) => g.id === id);
   if (!goal) return;
   const remaining = goal.target > 0 ? Math.max(0, goal.target - goal.saved) : Infinity;
@@ -268,17 +277,20 @@ function confirmResetData() {
 
 /* ── Undo Toast ──────────────────────────────────────────── */
 
-function showUndoToast(transactionId, label) {
+/** @param {string|Function} undo an entry to remove again, or what to run @param {string} label */
+function showUndoToast(undo, label, ms = 5000) {
   const existing = document.getElementById('undo-toast');
   if (existing) existing.remove();
   const toast = document.createElement('div');
   toast.id = 'undo-toast'; toast.className = 'undo-toast';
   toast.innerHTML = `<span class="undo-toast__msg">${esc(label || 'Transaction logged')}</span><button class="undo-toast__btn" id="undo-toast-btn">Undo</button>`;
   document.body.appendChild(toast);
-  const timer = setTimeout(() => toast.remove(), 5000);
+  const timer = setTimeout(() => toast.remove(), ms);
   requestAnimationFrame(() => toast.classList.add('undo-toast--visible'));
   document.getElementById('undo-toast-btn').addEventListener('click', () => {
-    clearTimeout(timer); toast.remove(); undoTransaction(transactionId); render();
+    clearTimeout(timer); toast.remove();
+    if (typeof undo === 'function') undo(); else undoTransaction(undo);
+    render();
   });
 }
 

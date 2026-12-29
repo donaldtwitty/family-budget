@@ -363,7 +363,7 @@ function showEntryForm(dir = 'out', draft = {}) {
       <div><label class="form-label" for="f-date">Date</label><input id="f-date" class="form-input" type="date" value="${esc(draft.date || todayISO())}" /></div>
     </div>
     ${isOut ? `<div><label class="form-label" for="f-category">Category</label><select id="f-category" class="form-input">${_spendCatOptions(draft.category)}</select></div>` : ''}
-    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(draft.accountId || AppData.accounts[0].id)}</select></div>
+    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${newAccountOptions(draft.accountId)}</select></div>
     <div><label class="form-label" for="f-note">Note <span class="form-hint-inline">(optional)</span></label><input id="f-note" class="form-input" type="text" value="${esc(draft.note || '')}" autocomplete="off" /></div>
     <button class="btn btn--primary" data-action="save-entry" data-dir="${dir}">Save</button>
     <button class="btn btn--subtle" data-action="add-scheduled" data-kind="${isOut ? 'bill' : 'income'}">${isOut ? 'A bill that repeats? Set it up instead' : 'A paycheck that repeats? Set it up instead'}</button>
@@ -406,6 +406,7 @@ function saveEntry(dir) {
   const accountId = val('f-account'), category = val('f-category');
   if (!name || amount <= 0) { alert('Please enter a name and an amount.'); return; }
   if (dir === 'out' && !category) { alert('Please choose a category.'); return; }
+  if (!accountId) { alert('Please choose an account.'); return; }
   const date = val('f-date');
   if (!date) { alert('Please choose a date.'); return; }
   // A future date is a one-off planned ahead: it waits on the Scheduled tab until it happens
@@ -413,7 +414,14 @@ function saveEntry(dir) {
   const happened = date <= todayISO();
   const entry = { dir, name, amount, note, accountId, category, schedule, date, happened };
 
-  // Something that already happened may be a paycheck or bill that is waiting on the Scheduled tab
+  const other = findInOtherAccount(dir === 'out' ? 'bill' : 'income', entry, 'near');
+  if (other) { askOtherAccount(other, accountId, () => _matchThenFinish(entry)); return; }
+  _matchThenFinish(entry);
+}
+
+/** Something that already happened may be a paycheck or bill that is waiting on the Scheduled tab. */
+function _matchThenFinish(entry) {
+  const { dir, name, amount, date, accountId, happened } = entry;
   const kind  = dir === 'out' ? 'bill' : 'income';
   const match = happened && findScheduledMatch(kind, { name, amount, date, accountId });
   if (match) { _askSameAsScheduled(kind, match, entry); return; }
@@ -439,6 +447,34 @@ function _finishEntry({ dir, name, amount, note, accountId, category, schedule, 
 /* ── "Is this the same one?" ─────────────────────────────── */
 
 let _pendingMatch = null;
+let _addAnyway = null;
+
+/**
+ * The same name and amount is already in another account: ask before counting it twice.
+ * @param {object} other from findInOtherAccount
+ * @param {string} accountId where this one is going
+ * @param {Function} proceed runs if both are real
+ * @param {{kind: string, id: string}} [item] the scheduled item being recorded, if that is what this is
+ */
+function askOtherAccount(other, accountId, proceed, item) {
+  _addAnyway = proceed;
+  const there = esc(_accountName(other.accountId)), here = esc(_accountName(accountId));
+  const when  = other.date ? ` ${other.scheduled ? 'for' : 'on'} ${dayLabel(other.date)}` : '';
+  showModal(`Already in ${_accountName(other.accountId)}?`, `
+    <p class="match-text"><strong>${esc(other.name)}</strong> ${fmt(other.amount)} is already ${other.scheduled ? 'scheduled' : 'recorded'} in <strong>${there}</strong>${when}.
+      Is this the same money?</p>
+    <button class="btn btn--primary" data-action="hide-modal">Yes, don't add it again</button>
+    <button class="btn btn--subtle" data-action="add-anyway">No, add it to ${here} too</button>
+    ${item ? `<p class="form-hint">If it never goes into ${here}, take it off that account's schedule:</p>
+    <button class="btn btn--subtle" data-action="del-scheduled" data-kind="${item.kind}" data-id="${esc(item.id)}">Remove from schedule</button>` : ''}`);
+}
+
+function addAnyway() {
+  const proceed = _addAnyway;
+  _addAnyway = null;
+  hideModal();
+  if (proceed) proceed();
+}
 
 /** Entering by hand something that looks like a scheduled paycheck or bill: ask before adding it twice. */
 function _askSameAsScheduled(kind, item, entry) {
@@ -554,16 +590,24 @@ function recordUpcoming(kind, id) {
   const amount = numVal('f-amount'), date = val('f-date');
   if (amount <= 0) { alert('Please enter a valid amount.'); return; }
   if (!date || date > todayISO()) { alert('Use today or an earlier date. To change a future date, use the box below.'); return; }
-  const entryId = recordScheduled(kind, item, { amount, date, note: val('f-note') });
-  hideModal();
-  showUndoToast(entryId, `${kind === 'income' ? 'Received' : 'Paid'} ${item.name}`);
+  _recordOnce(kind, item, { amount, date, note: val('f-note') });
+}
+
+/** Records a scheduled item, unless the same money already went into another account. */
+function _recordOnce(kind, item, details) {
+  const save = () => {
+    const entryId = recordScheduled(kind, item, details);
+    hideModal();
+    showUndoToast(entryId, `${kind === 'income' ? 'Received' : 'Paid'} ${item.name}`);
+  };
+  const other = findInOtherAccount(kind, { name: item.name, accountId: item.accountId, ...details });
+  if (other) askOtherAccount(other, item.accountId, save, { kind, id: item.id }); else save();
 }
 
 function quickRecord(kind, id) {
   const item = findScheduled(kind, id);
   if (!item) return;
-  const entryId = recordScheduled(kind, item, { amount: amountOn(item, item.when), date: todayISO() });
-  showUndoToast(entryId, `${kind === 'income' ? 'Received' : 'Paid'} ${item.name}`);
+  _recordOnce(kind, item, { amount: amountOn(item, item.when), date: todayISO() });
 }
 
 function moveUpcoming(kind, id) {
@@ -595,12 +639,12 @@ function showScheduledForm(kind, id) {
     </div>
     <div><label class="form-label" for="f-date">Next date</label><input id="f-date" class="form-input" type="date" value="${item ? item.when?.date || '' : todayISO()}" /></div>
     <div id="f-day2-wrap" hidden><label class="form-label" for="f-day2">Other day of the month (1–31)</label><input id="f-day2" class="form-input" type="number" min="1" max="31" value="${item?.day2 || ''}" /></div>
-    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${accountOptions(item?.accountId || AppData.accounts[0].id)}</select></div>
+    <div><label class="form-label" for="f-account">Account</label><select id="f-account" class="form-input">${newAccountOptions(item?.accountId)}</select></div>
     ${isIn ? '' : `
-      <div><label class="form-label" for="f-payfrom">Comes out of</label><select id="f-payfrom" class="form-input">
-        <option value="">The last paycheck before it's due</option>
-        <option value="earlier"${item?.payFrom === 'earlier' ? ' selected' : ''}>The paycheck before that (set aside early)</option>
-      </select></div>
+      <div id="f-payfrom-wrap" hidden><label class="form-label" for="f-payfrom">Which paycheck pays this?</label><select id="f-payfrom" class="form-input">
+        <option value=""></option>
+        <option value="earlier"${item?.payFrom === 'earlier' ? ' selected' : ''}></option>
+      </select><p class="form-hint" id="f-payfrom-hint"></p></div>
       <div><label class="form-label" for="f-cat">Category</label><select id="f-cat" class="form-input">${_spendCatOptions(item?.cat)}</select></div>
       ${debts ? `<div><label class="form-label" for="f-debt">Pays down a debt</label><select id="f-debt" class="form-input"><option value="">No</option>${debts}</select></div>` : ''}
       <label class="form-checkbox"><input id="f-auto" type="checkbox" ${item?.auto ? 'checked' : ''} /> Paid automatically by the bank</label>`}
@@ -609,12 +653,31 @@ function showScheduledForm(kind, id) {
     ${item ? `<button class="btn btn--outline-red" data-action="del-scheduled" ${attrs}>Delete</button>` : ''}
   `);
   _watchRepeat();
+  if (!isIn) {
+    ['f-date', 'f-account', 'f-repeat'].forEach((f) => document.getElementById(f).addEventListener('change', updatePayFrom));
+    updatePayFrom();
+  }
+}
+
+/** Names the real paychecks a bill can come out of; hidden when there is nothing to choose. */
+function updatePayFrom() {
+  const wrap = document.getElementById('f-payfrom-wrap');
+  if (!wrap) return;
+  const choices = payChoices(val('f-account'), val('f-date'));
+  wrap.hidden = !choices;
+  if (!choices) return;
+  const label = ({ date, names }) => date ? `${names.join(' + ')}, ${date === todayISO() ? 'today' : dayLabel(date)}` : 'Money already in the account';
+  const [usual, earlier] = document.getElementById('f-payfrom').options;
+  usual.textContent   = label(choices.usual);
+  earlier.textContent = `${label(choices.earlier)} (set aside early)`;
+  document.getElementById('f-payfrom-hint').textContent = val('f-repeat') === 'once' ? '' : 'Later ones follow the same pattern.';
 }
 
 function saveScheduled(kind, id) {
   const item = id ? findScheduled(kind, id) : null;
   const name = val('f-name'), amount = numVal('f-amount');
   if (!name || amount <= 0) { alert('Please enter a name and an amount.'); return; }
+  if (!val('f-account')) { alert('Please choose an account.'); return; }
   const schedule = _readSchedule();
   if (!schedule) return;
   // Leaving the date and repeat alone must not disturb the pattern behind a moved date
@@ -628,20 +691,70 @@ function saveScheduled(kind, id) {
   if (item) _updateScheduled(kind, id, fields);
   else {
     const added = { id: uid(), ...fields };
-    const recorded = added.when && findRecordedMatch(kind, { name, date: added.when.date, accountId: added.accountId });
-    if (recorded) { _askAlreadyRecorded(kind, added, recorded); return; }
-    scheduleList(kind).push(added);
+    const other = findInOtherAccount(kind, { ...added, date: added.when?.date }, 'any');
+    if (other) askOtherAccount(other, added.accountId, () => _addScheduled(kind, added));
+    else _addScheduled(kind, added);
+    return;
   }
   saveAppData();
   hideModal();
 }
 
-function deleteScheduled(kind, id) {
-  if (!confirm('Delete this? Entries already in your ledger stay there.')) return;
-  const key = kind === 'income' ? 'income' : 'bills';
-  AppData[key] = AppData[key].filter((i) => i.id !== id);
+function _addScheduled(kind, added) {
+  const recorded = added.when && findRecordedMatch(kind, { name: added.name, date: added.when.date, accountId: added.accountId });
+  if (recorded) { _askAlreadyRecorded(kind, added, recorded); return; }
+  scheduleList(kind).push(added);
   saveAppData();
   hideModal();
+}
+
+/* ── Deleting: a screen that says what goes, then Undo ───── */
+
+const DELETE_UNDO_MS = 10000;
+
+function _deleteScreen(title, rows, hint, action, attrs) {
+  showModal(title, `
+    <p class="match-text">${rows}</p>
+    ${hint ? `<p class="form-hint">${hint}</p>` : ''}
+    <button class="btn btn--outline-red" data-action="${action}" ${attrs}>Delete</button>
+    <button class="btn btn--subtle" data-action="hide-modal">Keep it</button>`);
+}
+
+function askDeleteEntry(id) {
+  const e = AppData.ledger.find((x) => x.id === id);
+  if (!e) return;
+  const kind = e.incomeId ? 'income' : 'bill';
+  const item = e.when && findScheduled(kind, e.incomeId || e.billId);
+  const comesBack = item && _same(item.when, nextWhen(item, e.when));
+  const sign = signedAmount(e) >= 0 ? '+' : '−';
+  _deleteScreen('Delete this entry?',
+    `<strong>${esc(e.name)}</strong> ${sign}${fmt(e.amount)}<br>${esc(_accountName(e.accountId))} · ${dayLabel(e.date)}`,
+    e.transferId ? 'Both sides of this transfer will be deleted.'
+      : comesBack ? `It will show as due again on your schedule. If it never goes ${kind === 'income' ? 'into' : 'out of'} ${esc(_accountName(item.accountId))}, delete it there too.` : '',
+    'confirm-del-entry', `data-id="${esc(id)}"`);
+}
+
+function confirmDeleteEntry(id) {
+  const name = AppData.ledger.find((e) => e.id === id)?.name || 'entry';
+  const undo = deleteTransaction(id);
+  hideModal();
+  showUndoToast(undo, `Deleted ${name}`, DELETE_UNDO_MS);
+}
+
+function askDeleteScheduled(kind, id) {
+  const item = findScheduled(kind, id);
+  if (!item) return;
+  _deleteScreen(`Delete this scheduled ${kind === 'income' ? 'paycheck' : 'bill'}?`,
+    `<strong>${esc(item.name)}</strong> ${fmt(item.amount)}<br>${esc(_accountName(item.accountId))} · ${REPEATS[item.repeat]}`,
+    'It comes off your schedule. Entries already in your ledger stay there.',
+    'confirm-del-scheduled', `data-kind="${kind}" data-id="${esc(id)}"`);
+}
+
+function confirmDeleteScheduled(kind, id) {
+  const name = findScheduled(kind, id)?.name || 'item';
+  const undo = removeScheduled(kind, id);
+  hideModal();
+  showUndoToast(undo, `Deleted ${name}`, DELETE_UNDO_MS);
 }
 
 /* ── Edit a recorded entry ───────────────────────────────── */

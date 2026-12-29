@@ -48,7 +48,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
     fetch: (u, o) => server.fetch(u, o),
   });
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
-    loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, realBalance, recordScheduled, skipScheduled,
+    loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, deleteTransaction, findInOtherAccount, payChoices, removeScheduled, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
     matchBankBalance, paycheckPlan, amountOn, changeOccurrence, occurrenceOf, sameName, findScheduledMatch, findRecordedMatch, scheduleAfterRecorded, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
@@ -550,4 +550,100 @@ test('a bill changed for one month counts in the lowest balance and the plan', (
   const [plan] = p.paycheckPlan(1);
   assert.equal(plan.periods[0].bills[0].amount, 500);
   assert.equal(p.lowestByAccount()[0].amount, 1000 - 500);
+});
+
+/* ── The same money in two accounts, and deleting with Undo ── */
+
+const VA = { name: 'VA Benefits', amount: 4587.51, date: '2026-12-29' };
+function twoAccounts(server) {
+  const p = phone({ now: '2026-12-29T12:00:00', ...(server ? { server } : {}) });
+  p.data = { ...p.data, accounts: [{ id: 'r', name: 'RBFCU', type: 'checking', openingBalance: 0 }, { id: 'u', name: 'USAA', type: 'checking', openingBalance: 0 }],
+    bills: [], ledger: [], income: [{ id: 'va', name: VA.name, amount: VA.amount, repeat: 'monthly', day: 29, when: on('2026-12-29'), accountId: 'r' }] };
+  return p;
+}
+
+test('the same name and amount in another account is noticed, in the ledger and on the schedule', () => {
+  const p = twoAccounts();
+  assert.equal(p.findInOtherAccount('income', { ...VA, accountId: 'u' }), null);
+  assert.equal(p.findInOtherAccount('income', { ...VA, accountId: 'u' }, 'near').scheduled, true);
+  p.logTransaction({ type: 'income', ...VA, accountId: 'u' });
+  const found = p.findInOtherAccount('income', { ...VA, accountId: 'r' });
+  assert.equal(found.accountId, 'u');
+  assert.equal(found.scheduled, false);
+});
+
+test('a different amount, kind, account or date is not taken for the same money', () => {
+  const p = twoAccounts();
+  p.logTransaction({ type: 'income', ...VA, accountId: 'u' });
+  assert.equal(p.findInOtherAccount('income', { ...VA, amount: 100, accountId: 'r' }), null);
+  assert.equal(p.findInOtherAccount('bill', { ...VA, accountId: 'r' }), null);
+  assert.equal(p.findInOtherAccount('income', { ...VA, accountId: 'u' }), null);
+  assert.equal(p.findInOtherAccount('income', { ...VA, date: '2027-01-29', accountId: 'r' }), null);
+  assert.ok(p.findInOtherAccount('income', { ...VA, date: '2027-02-28', accountId: 'u' }, 'any'));
+});
+
+test('undoing a delete puts the entry and its schedule back', () => {
+  const p = twoAccounts();
+  const id = p.recordScheduled('income', p.data.income[0], { amount: VA.amount, date: VA.date });
+  const undo = p.deleteTransaction(id);
+  assert.equal(p.realBalance('r'), 0);
+  assert.equal(p.data.income[0].when.due, '2026-12-29');
+  undo(); undo();
+  assert.equal(p.realBalance('r'), VA.amount);
+  assert.equal(p.data.ledger.length, 1);
+  assert.equal(p.data.income[0].when.due, '2027-01-29');
+});
+
+test('undoing a delete restores both sides of a transfer, and debts and goals', () => {
+  const p = twoAccounts();
+  p.data = { ...p.data, debts: [{ id: 'd', name: 'D', balance: 400, rate: 0 }], goals: [{ id: 'g', name: 'G', saved: 50, target: 100 }] };
+  const t = p.logTransaction({ transferId: 't', type: 'transfer-out', name: 'x', amount: 5, date: VA.date, accountId: 'r' });
+  p.logTransaction({ transferId: 't', type: 'transfer-in', name: 'x', amount: 5, date: VA.date, accountId: 'u' });
+  const d = p.logTransaction({ type: 'bill', name: 'D', amount: 100, date: VA.date, accountId: 'r', debtId: 'd', debtDelta: 100 });
+  const g = p.logTransaction({ type: 'goal', name: 'G', amount: 20, date: VA.date, accountId: 'r', goalId: 'g' });
+  const undos = [t, d, g].map((id) => p.deleteTransaction(id));
+  assert.equal(p.data.ledger.length, 0);
+  assert.equal(p.data.debts[0].balance, 500);
+  assert.equal(p.data.goals[0].saved, 30);
+  undos.forEach((u) => u());
+  assert.equal(p.data.ledger.length, 4);
+  assert.equal(p.data.debts[0].balance, 400);
+  assert.equal(p.data.goals[0].saved, 50);
+});
+
+test('an undone delete reaches the other phone even after the delete synced', async () => {
+  const server = new Server();
+  const one = twoAccounts(server), two = phone({ now: '2026-12-29T12:00:00', server });
+  const id = one.logTransaction({ type: 'income', ...VA, accountId: 'u' });
+  await one.syncNow(); await two.syncNow();
+  const undo = one.deleteTransaction(id);
+  await one.syncNow(); await two.syncNow();
+  assert.equal(two.data.ledger.length, 0);
+  undo();
+  await one.syncNow(); await two.syncNow();
+  assert.equal(two.data.ledger.length, 1);
+});
+
+test('a scheduled item can be removed and put back', () => {
+  const p = twoAccounts();
+  const undo = p.removeScheduled('income', 'va');
+  assert.equal(p.data.income.length, 0);
+  undo(); undo();
+  assert.equal(p.data.income.length, 1);
+});
+
+test('the paychecks offered for a bill are the ones the plan uses', () => {
+  const bill = { ...CAR, id: 'b', name: 'B', day: 10, when: on('2027-01-10') };
+  const p = at('2026-12-17', { income: [PAY], bills: [bill] });
+  const { usual, earlier } = p.payChoices('a', '2027-01-10');
+  assert.deepEqual(plain([usual.date, earlier.date, usual.names]), ['2027-01-07', '2026-12-24', ['Pay']]);
+  const dateOf = (payFrom) => {
+    p.data = { ...p.data, bills: [{ ...bill, payFrom }] };
+    return p.paycheckPlan(3)[0].periods.find((x) => x.bills.some((b) => b.date === '2027-01-10')).date;
+  };
+  assert.equal(dateOf(null), usual.date);
+  assert.equal(dateOf('earlier'), earlier.date);
+  assert.equal(p.payChoices('a', '2026-12-24').earlier.date, null);
+  assert.equal(p.payChoices('a', '2026-12-20'), null);
+  assert.equal(p.payChoices('nope', '2027-01-10'), null);
 });
