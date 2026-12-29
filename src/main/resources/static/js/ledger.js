@@ -133,6 +133,7 @@ function renderLedger() {
 
   return `
     ${isNew ? _startCard() : ''}
+    ${bankCard()}
     ${_dueNowCard()}
     ${past ? `<div class="led-list">${past}</div>` : '<div class="empty-state">No entries yet. Tap + to add one.</div>'}
     ${rows.length > ledgerLimit ? '<button class="led-more" data-action="older-entries">Show older entries</button>' : ''}`;
@@ -294,6 +295,10 @@ function renderMore() {
     ['Spending limits', 'data-action="show-budget-settings"'],
     ['This year so far', 'data-action="show-ytd-summary"'],
   ]) + group('Bring in and take out', [
+    ...(Bank?.enabled ? [
+      ['Bank connections', 'data-action="set-tab" data-tab="banks"'],
+      ['Bank transactions to review', 'data-action="set-tab" data-tab="review"'],
+    ] : []),
     ['Import bank CSV', 'data-action="start-csv-import"'],
     ['Export ledger', 'data-action="export-csv"'],
   ]) + group('People', [

@@ -10,7 +10,7 @@ const vm     = require('node:vm');
 const { randomUUID } = require('node:crypto');
 
 const JS = path.join(__dirname, '../../main/resources/static/js');
-const source = ['data', 'utils', 'state', 'sync', 'schedule'].map((f) => fs.readFileSync(path.join(JS, `${f}.js`), 'utf8')).join('\n');
+const source = ['data', 'utils', 'state', 'sync', 'schedule', 'bankmatch'].map((f) => fs.readFileSync(path.join(JS, `${f}.js`), 'utf8')).join('\n');
 
 /**
  * A stand-in for BudgetController: one household ('home') whose members hold the session 'S',
@@ -48,7 +48,7 @@ function phone({ now = '2026-12-17T12:00:00', server = new Server(), store = { .
     fetch: (u, o) => server.fetch(u, o),
   });
   vm.runInContext(`${source};globalThis.app = { get data() { return AppData; }, set data(d) { AppData = migrateAppData(d); },
-    loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, deleteTransaction, findInOtherAccount, payChoices, removeScheduled, realBalance, recordScheduled, skipScheduled,
+    loadAppData, syncNow, saveAppData, logTransaction, undoTransaction, deleteTransaction, findInOtherAccount, payChoices, planBankReview, approveBank, bankNameMatches, removeScheduled, realBalance, recordScheduled, skipScheduled,
     moveScheduled, nextWhen, checkingBalance, savingsBalance, ledgerRows, upcomingRows, lowestAhead, billsDueSoon, editTransaction,
     matchBankBalance, paycheckPlan, amountOn, changeOccurrence, occurrenceOf, sameName, findScheduledMatch, findRecordedMatch, scheduleAfterRecorded, lowestByAccount, allSpendingCategories, catDisplayName, incomeTotal: thisMonthIncomeTotal, outgoingTotal: thisMonthOutgoingTotal }`, ctx);
   ctx.app.loadAppData();
@@ -646,4 +646,72 @@ test('the paychecks offered for a bill are the ones the plan uses', () => {
   assert.equal(p.payChoices('a', '2026-12-24').earlier.date, null);
   assert.equal(p.payChoices('a', '2026-12-20'), null);
   assert.equal(p.payChoices('nope', '2027-01-10'), null);
+});
+
+/* ── Bank transactions ───────────────────────────────────── */
+
+const btx = (id, accountId, date, name, amount, more = {}) => ({ id, accountId, date, name, merchant: null, amount, category: null, ...more });
+
+function bankPhone(server) {
+  const p = twoAccounts(server);
+  p.data = { ...p.data, income: [{ id: 'va', name: 'VA Benefits', amount: 4587.51, repeat: 'monthly', day: 29, when: on('2026-12-29'), accountId: 'u' }],
+    bills: [{ id: 'att', name: 'AT&T Internet', amount: 30.26, repeat: 'monthly', day: 30, when: on('2026-12-30'), cat: 'Internet / TV', accountId: 'r' }] };
+  return p;
+}
+const kinds = (plan) => plain(plan.map((x) => [x.tx.id, x.as]));
+
+test('bank transactions are recognized as entered, scheduled, a transfer, or new', () => {
+  const p = bankPhone();
+  p.logTransaction({ type: 'expense', name: 'HEB', amount: 1.93, date: '2026-12-22', category: 'Groceries', accountId: 'r' });
+  const plan = p.planBankReview([
+    btx('a', 'r', '2026-12-24', 'H-E-B #123 SAN ANTONIO', 1.93),
+    btx('b', 'u', '2026-12-29', 'VACP TREAS 310 XXVA BENEF', -4587.51),
+    btx('c', 'r', '2026-12-29', 'ATT* BILL INTERNET', 31.5),
+    btx('d', 'u', '2026-12-28', 'ONLINE TRANSFER', 200), btx('e', 'r', '2026-12-29', 'DEPOSIT', -200),
+    btx('f', 'r', '2026-12-29', 'HEB GAS', 40, { merchant: 'HEB', category: 'TRANSPORTATION_GAS' }),
+    btx('g', 'gone', '2026-12-29', 'X', 5),
+  ]);
+  assert.deepEqual(kinds(plan).sort(), [['a', 'entered'], ['b', 'scheduled'], ['c', 'scheduled'], ['d', 'transfer'], ['f', 'new']]);
+  assert.equal(plan.find((x) => x.tx.id === 'f').category, 'Groceries', 'the category used before wins');
+});
+
+test('one entry and one scheduled item each match one transaction only', () => {
+  const p = bankPhone();
+  p.logTransaction({ type: 'expense', name: 'Anthropic', amount: 10.66, date: '2026-12-24', category: 'Subscriptions', accountId: 'r' });
+  const plan = p.planBankReview([btx('a', 'r', '2026-12-24', 'ANTHROPIC', 10.66), btx('b', 'r', '2026-12-24', 'ANTHROPIC', 10.66),
+    btx('c', 'r', '2026-12-29', 'ATT INTERNET', 30.26), btx('d', 'r', '2026-12-30', 'ATT INTERNET', 30.26)]);
+  assert.deepEqual(kinds(plan), [['a', 'entered'], ['b', 'new'], ['c', 'scheduled'], ['d', 'new']]);
+});
+
+test('approving never counts money twice, and undo puts everything back', () => {
+  const p = bankPhone();
+  p.logTransaction({ type: 'expense', name: 'HEB', amount: 1.93, date: '2026-12-22', category: 'Groceries', accountId: 'r' });
+  const list = [btx('a', 'r', '2026-12-24', 'HEB', 1.93), btx('b', 'u', '2026-12-29', 'VA', -4587.51),
+    btx('d', 'u', '2026-12-28', 'TRANSFER', 200), btx('e', 'r', '2026-12-29', 'TRANSFER', -200), btx('f', 'r', '2026-12-29', 'Lowes', 47)];
+  const before = plain(p.data);
+  const undos = p.planBankReview(list).map((x) => p.approveBank(x));
+  assert.equal(p.planBankReview(list).length, 0);
+  assert.equal(p.realBalance('u').toFixed(2), '4387.51');
+  assert.equal(p.realBalance('r').toFixed(2), '151.07');
+  assert.equal(p.data.income[0].when.due, '2027-01-29');
+  undos.reverse().forEach((u) => u());
+  assert.equal(p.planBankReview(list).length, 4);
+  assert.deepEqual(plain(p.data.income[0].when), before.income[0].when);
+  assert.equal(p.data.ledger.length, 1);
+});
+
+test('two phones approving the same bank transaction record it once', async () => {
+  const server = new Server();
+  const one = bankPhone(server);
+  one.saveAppData(); await one.syncNow();
+  const two = phone({ now: '2026-12-29T12:00:00', server });
+  await two.syncNow();
+  const list = [btx('f', 'r', '2026-12-29', 'Lowes', 47), btx('d', 'u', '2026-12-28', 'TRANSFER', 200), btx('e', 'r', '2026-12-29', 'TRANSFER', -200)];
+  one.planBankReview(list).forEach((x) => one.approveBank(x));
+  two.planBankReview(list).forEach((x) => two.approveBank(x));
+  await one.syncNow(); await two.syncNow(); await one.syncNow();
+  for (const p of [one, two]) {
+    assert.equal(p.data.ledger.length, 3);
+    assert.equal(p.realBalance('r'), 153);
+  }
 });

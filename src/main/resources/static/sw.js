@@ -5,7 +5,7 @@
  * only when the server can't be reached.
  */
 
-const CACHE_NAME = 'family-budget-v35';
+const CACHE_NAME = 'family-budget-v36';
 const NETWORK_WAIT_MS = 6000; // on a very slow connection, fall back to the saved copy
 
 const ASSETS = [
@@ -26,6 +26,8 @@ const ASSETS = [
   './js/ledger.js',
   './js/render.js',
   './js/modals.js',
+  './js/bankmatch.js',
+  './js/bank.js',
   './js/receipt.js',
   './js/import.js',
   './js/chat.js',
@@ -57,7 +59,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   // Never cache API or Anthropic calls — always go to network
-  if (req.method !== 'GET' || req.url.includes('anthropic.com') || req.url.includes('/api/')) return;
+  if (req.method !== 'GET' || req.url.includes('anthropic.com') || req.url.includes('plaid.com') || req.url.includes('/api/')) return;
   event.respondWith(networkFirst(req));
 });
 

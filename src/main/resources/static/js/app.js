@@ -6,7 +6,7 @@
 /* eslint-disable no-unused-vars */
 
 /* ── UI State ─────────────────────────────────────────────── */
-const VALID_TABS = ['home', 'scheduled', 'spend', 'more', 'goals', 'debts'];
+const VALID_TABS = ['home', 'scheduled', 'spend', 'more', 'goals', 'debts', 'review', 'banks'];
 let currentTab   = VALID_TABS.includes(sessionStorage.getItem('active-tab'))
                      ? sessionStorage.getItem('active-tab') : 'home';
 let spendFilter  = 'All';
@@ -50,6 +50,8 @@ function render() {
     case 'home':      content.innerHTML = renderLedger();    break;
     case 'scheduled': content.innerHTML = renderScheduled(); break;
     case 'more':      content.innerHTML = renderMore();      break;
+    case 'review':    content.innerHTML = renderReview();    break;
+    case 'banks':     content.innerHTML = renderBanks();     break;
     case 'spend':  content.innerHTML = renderSpend(spendFilter, _viewKey(), ledgerSearch); break;
     case 'goals':  content.innerHTML = renderGoals();                                    break;
     case 'debts':  content.innerHTML = renderDebts();                                    break;
@@ -75,7 +77,7 @@ function _applyAccountColors() {
 }
 
 /** Goals and Debts live inside More. */
-function _navTab(tab) { return tab === 'goals' || tab === 'debts' ? 'more' : tab; }
+function _navTab(tab) { return ['goals', 'debts', 'review', 'banks'].includes(tab) ? 'more' : tab; }
 
 /* ── Tab Switching ───────────────────────────────────────── */
 
@@ -133,6 +135,21 @@ document.addEventListener('click', (event) => {
     case 'older-entries':    ledgerLimit += LEDGER_PAGE; render(); break;
     case 'toggle-accounts':  toggleAccounts(); break;
     case 'match-bank':       saveBankMatch(id); render(); break;
+
+    // ── Bank connections ───────────────────────────────────
+    case 'bank-ask-connect':    askConnectBank(); break;
+    case 'bank-connect':        connectBank(null); break;
+    case 'bank-relink':         connectBank(id); break;
+    case 'bank-account':        showBankAccount(id); break;
+    case 'bank-map':            saveBankAccount(id, false); break;
+    case 'bank-map-off':        saveBankAccount(id, true); break;
+    case 'bank-ask-disconnect': askDisconnectBank(id); break;
+    case 'bank-disconnect':     disconnectBank(id); break;
+    case 'bank-ok':             okBank(id); render(); break;
+    case 'bank-ok-matched':     okAllMatched(); render(); break;
+    case 'bank-open':           openBankTransaction(id); break;
+    case 'bank-save':           saveBankTransaction(id, kind); render(); break;
+    case 'bank-skip':           skipBankTransaction(id); break;
 
     // ── Scheduled items ────────────────────────────────────
     case 'open-upcoming':    openUpcoming(kind, id, target.dataset.due, target.dataset.mode); break;
@@ -454,6 +471,7 @@ document.addEventListener('touchend', (e) => {
 
 /* ── Boot ────────────────────────────────────────────────── */
 (async function init() {
+  catchBankReturn();
   _initDarkMode();
   registerServiceWorker();
   await ensureReady(); // signed in, with a household chosen (account.js)
@@ -470,4 +488,7 @@ document.addEventListener('touchend', (e) => {
   await syncNow();
   checkBillNotifications();
   startAutoSync();
+  resumeBankLink();
+  loadBank();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadBank(); });
 }());

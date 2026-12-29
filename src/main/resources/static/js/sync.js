@@ -83,15 +83,16 @@ function _mergeList(base, mine, theirs, keyOf, totalField) {
   return out;
 }
 
-/** If both phones recorded the same bill or paycheck, keep only one. */
+/** If both phones recorded the same bill, paycheck or bank transaction, keep only one. */
 function _dropDoublePayments(base, mine, theirs) {
   const known  = new Set((base.ledger || []).map((e) => e.id));
-  const isNew  = (e) => e.when && !known.has(e.id);
+  const isNew  = (e) => (e.when || e.bankId) && !known.has(e.id);
   const myIds  = new Set(mine.ledger.map((e) => e.id));
   const others = theirs.ledger.filter((e) => isNew(e) && !myIds.has(e.id));
   const shared = new Set(theirs.ledger.map((e) => e.id));
   return mine.ledger.filter((e) => isNew(e) && !shared.has(e.id)).reduce((data, e) => {
-    const i = others.findIndex((o) => o.billId === e.billId && o.incomeId === e.incomeId && o.when.due === e.when.due);
+    const i = others.findIndex((o) => (e.bankId && o.bankId === e.bankId)
+      || (e.when && o.when && o.billId === e.billId && o.incomeId === e.incomeId && o.when.due === e.when.due));
     if (i < 0) return data;
     others.splice(i, 1);
     return withoutTransaction(data, e.id);
