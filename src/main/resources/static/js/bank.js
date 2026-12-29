@@ -129,20 +129,15 @@ async function _bankConnected(link, publicToken, info) {
   showModal('Connect a bank', '<p class="match-text">Connecting… this can take a few seconds.</p>');
   const res = await _api(_bankPath('/connect'), { method: 'POST', body: { publicToken, institution: info?.institution?.name || '' } });
   if (!_bankTake(res)) { _bankMessage(_problem(res)); return; }
+  hideModal();
   setTab('banks');
-  _askNextAccount();
+  showUndoToast(null, `${info?.institution?.name || 'Bank'} connected. Tap each account to match it.`, DELETE_UNDO_MS);
   _bankWaitForFirst();
 }
 
 /* ── Which account feeds which ───────────────────────────── */
 
 function _bankAccounts() { return Bank.connections.flatMap((c) => c.accounts.map((a) => ({ ...a, institution: c.institution }))); }
-
-function _askNextAccount() {
-  const next = _bankAccounts().find((a) => !a.appAccountId && !_bankAsked.has(a.id));
-  if (next) showBankAccount(next.id); else hideModal();
-}
-const _bankAsked = new Set();
 
 /** The household account a bank account most likely is, going by the bank's name or its initials. */
 function guessAppAccount(bankAccount) {
@@ -188,11 +183,16 @@ async function saveBankAccount(id, off) {
   if (!off && !appAccountId) { alert('Please choose an account.'); return; }
   if (!off && !since) { alert('Please choose a date.'); return; }
   if (!off && _bankAccounts().some((a) => a.id !== id && a.appAccountId === appAccountId)) { alert('Another bank account already feeds that one.'); return; }
+  const bank = _bankAccounts().find((a) => a.id === id);
+  if (!off && (bank.subtype === 'savings') !== (accountType(appAccountId) === 'savings')) {
+    alert(`${bank.name} is a ${bank.subtype} account at the bank, but ${_accountName(appAccountId)} is a ${accountType(appAccountId)} account here. Choose a different one, or tap "Don't bring this one in".`);
+    return;
+  }
   const res = await _api(_bankPath(`/accounts/${encodeURIComponent(id)}`), { method: 'PUT', body: { appAccountId, since } });
   if (!_bankTake(res)) { alert(_problem(res)); return; }
-  _bankAsked.add(id);
-  _askNextAccount();
+  hideModal();
   render();
+  showUndoToast(null, off ? `${bank.name} won't come in` : `Saved: ${bank.name} feeds ${_accountName(appAccountId)}`);
 }
 
 function askDisconnectBank(id) {
@@ -228,7 +228,7 @@ function renderBanks() {
   const account = (a) => {
     const app = AppData.accounts.find((x) => x.id === a.appAccountId);
     const diff = app && a.balance !== null ? realBalance(app.id) - a.balance : 0;
-    const sub = !app ? 'Not brought in' : a.balance === null ? `Feeds ${esc(app.name)}`
+    const sub = !app ? 'Not brought in · tap to match it' : a.balance === null ? `Feeds ${esc(app.name)}`
       : `Feeds ${esc(app.name)} · ${Math.abs(diff) < 0.005 ? 'matches your ledger' : `your ledger says ${fmt(realBalance(app.id))}`}`;
     return `
       <button class="led-row" data-action="bank-account" data-id="${esc(a.id)}">

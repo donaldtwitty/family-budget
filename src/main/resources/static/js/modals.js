@@ -277,17 +277,17 @@ function confirmResetData() {
 
 /* ── Undo Toast ──────────────────────────────────────────── */
 
-/** @param {string|Function} undo an entry to remove again, or what to run @param {string} label */
+/** @param {string|Function|null} undo an entry to remove again, what to run, or null for a message only @param {string} label */
 function showUndoToast(undo, label, ms = 5000) {
   const existing = document.getElementById('undo-toast');
   if (existing) existing.remove();
   const toast = document.createElement('div');
   toast.id = 'undo-toast'; toast.className = 'undo-toast';
-  toast.innerHTML = `<span class="undo-toast__msg">${esc(label || 'Transaction logged')}</span><button class="undo-toast__btn" id="undo-toast-btn">Undo</button>`;
+  toast.innerHTML = `<span class="undo-toast__msg">${esc(label || 'Transaction logged')}</span>${undo === null ? '' : '<button class="undo-toast__btn" id="undo-toast-btn">Undo</button>'}`;
   document.body.appendChild(toast);
   const timer = setTimeout(() => toast.remove(), ms);
   requestAnimationFrame(() => toast.classList.add('undo-toast--visible'));
-  document.getElementById('undo-toast-btn').addEventListener('click', () => {
+  document.getElementById('undo-toast-btn')?.addEventListener('click', () => {
     clearTimeout(timer); toast.remove();
     if (typeof undo === 'function') undo(); else undoTransaction(undo);
     render();
